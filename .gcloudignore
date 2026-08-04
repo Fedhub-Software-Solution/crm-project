@@ -1,0 +1,17 @@
+.git
+.gitignore
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+frontend
+database
+*.log
+.DS_Store
+.vscode
+.idea
+agent-transcripts
+assets
+**/coverage
+**/*.map

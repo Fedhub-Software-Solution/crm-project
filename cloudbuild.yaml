@@ -1,0 +1,83 @@
+# Cloud Build → Artifact Registry → Cloud Run (backend)
+# Trigger: GitHub push to main when backend/** or this file changes
+#
+# Substitutions (override on trigger):
+#   _REGION, _SERVICE, _REPOSITORY, _CLIENT_ORIGIN
+#   _JWT_SECRET, _PGHOST, _PGPORT, _PGUSER, _PGPASSWORD, _PGDATABASE
+
+substitutions:
+  _REGION: asia-south1
+  _SERVICE: smart-crm-api
+  _REPOSITORY: smart-crm
+  _CLIENT_ORIGIN: '*'
+  _JWT_SECRET: change-me
+  _PGHOST: 127.0.0.1
+  _PGPORT: '5432'
+  _PGUSER: postgres
+  _PGPASSWORD: postgres
+  _PGDATABASE: fhs_crm
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    id: Build
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:$BUILD_ID
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:latest
+      - ./backend
+
+  - name: gcr.io/cloud-builders/docker
+    id: PushSha
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:$BUILD_ID
+
+  - name: gcr.io/cloud-builders/docker
+    id: PushLatest
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:latest
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: Deploy
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:$BUILD_ID
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --memory=512Mi
+      - --cpu=1
+      - --min-instances=0
+      - --max-instances=10
+      - --timeout=300
+      - --set-env-vars=NODE_ENV=production,CLIENT_ORIGIN=${_CLIENT_ORIGIN},JWT_SECRET=${_JWT_SECRET},PGHOST=${_PGHOST},PGPORT=${_PGPORT},PGUSER=${_PGUSER},PGPASSWORD=${_PGPASSWORD},PGDATABASE=${_PGDATABASE}
+
+  # Ensure public invoke (some orgs ignore --allow-unauthenticated on create)
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: AllowPublic
+    entrypoint: gcloud
+    args:
+      - run
+      - services
+      - add-iam-policy-binding
+      - ${_SERVICE}
+      - --region=${_REGION}
+      - --member=allUsers
+      - --role=roles/run.invoker
+      - --quiet
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:$BUILD_ID
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/backend:latest
+
+timeout: 1200s

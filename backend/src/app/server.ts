@@ -29,6 +29,6 @@ app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: 
   res.status(err.status || 500).json({ message: err.message || 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`FedHub CRM API running on http://localhost:${PORT}`);
+app.listen(Number(PORT), '0.0.0.0', () => {
+  console.log(`FedHub CRM API running on http://0.0.0.0:${PORT}`);
 });
