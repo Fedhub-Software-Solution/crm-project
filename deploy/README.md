@@ -58,25 +58,20 @@ gcloud builds submit --config=cloudbuild.yaml .
 
 ## Database / env
 
-Cloud Run currently uses substitution env vars in `cloudbuild.yaml`
-(`PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, `JWT_SECRET`, `CLIENT_ORIGIN`).
+Cloud Run is wired to Aiven Postgres (`smart_crm`) with `PGSSLMODE=require` and
+`CLIENT_ORIGIN=https://smartcrm.fedhubsoftware.com`.
 
-Point `_PGHOST` / credentials at Cloud SQL (or a public Postgres host) and set a strong `_JWT_SECRET` on the trigger or via:
+Set `_PGPASSWORD` and a strong `_JWT_SECRET` on the Cloud Build trigger (Console →
+Triggers → smart-crm-backend → Edit → Substitution variables). Do not commit the DB password.
 
-```bash
-gcloud run services update smart-crm-api \
-  --region=asia-south1 \
-  --set-env-vars=PGHOST=...,PGUSER=...,PGPASSWORD=...,PGDATABASE=fhs_crm,JWT_SECRET=...,CLIENT_ORIGIN=https://your-frontend
-```
-
-For Cloud SQL, also attach the instance:
+Frontend production build must set:
 
 ```bash
-gcloud run services update smart-crm-api \
-  --region=asia-south1 \
-  --add-cloudsql-instances=PROJECT:REGION:INSTANCE
+# frontend/.env.production
+VITE_API_URL=https://smart-crm-api-6ylf2x2a7a-el.a.run.app/api
 ```
 
+Then rebuild/redeploy the static frontend so the browser calls Cloud Run directly.
 ## Health check
 
 ```bash

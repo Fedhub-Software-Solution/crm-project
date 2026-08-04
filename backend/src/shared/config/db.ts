@@ -6,12 +6,17 @@ dotenv.config();
 
 const { Pool } = pg;
 
+const sslMode = (process.env.PGSSLMODE || '').toLowerCase();
+const useSsl = sslMode === 'require' || sslMode === 'verify-ca' || sslMode === 'verify-full' || process.env.PGSSL === 'true';
+
 export const pool = new Pool({
   host: process.env.PGHOST || 'localhost',
   port: Number(process.env.PGPORT) || 5432,
   user: process.env.PGUSER || 'postgres',
   password: process.env.PGPASSWORD || 'postgres',
   database: process.env.PGDATABASE || 'fhs_crm',
+  // Aiven and most managed Postgres require TLS (`sslmode=require`).
+  ssl: useSsl ? { rejectUnauthorized: false } : undefined,
 });
 
 pool.on('error', (err) => {

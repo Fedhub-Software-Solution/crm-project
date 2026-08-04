@@ -122,8 +122,10 @@ import type {
 type Id = number | string;
 type WithId<T> = { id: Id } & Partial<T>;
 
+const apiBaseUrl = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '/api';
+
 const rawBaseQuery = fetchBaseQuery({
-  baseUrl: '/api',
+  baseUrl: apiBaseUrl,
   prepareHeaders: (headers, { getState }) => {
     const token = (getState() as { auth: AuthState }).auth.token;
     if (token) headers.set('Authorization', `Bearer ${token}`);

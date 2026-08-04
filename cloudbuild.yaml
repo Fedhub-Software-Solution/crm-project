@@ -1,21 +1,22 @@
 # Cloud Build → Artifact Registry → Cloud Run (backend)
 # Trigger: GitHub push to main when backend/** or this file changes
 #
-# Substitutions (override on trigger):
+# Substitutions (override on trigger — set secrets on the trigger, not in git):
 #   _REGION, _SERVICE, _REPOSITORY, _CLIENT_ORIGIN
-#   _JWT_SECRET, _PGHOST, _PGPORT, _PGUSER, _PGPASSWORD, _PGDATABASE
+#   _JWT_SECRET, _PGHOST, _PGPORT, _PGUSER, _PGPASSWORD, _PGDATABASE, _PGSSLMODE
 
 substitutions:
   _REGION: asia-south1
   _SERVICE: smart-crm-api
   _REPOSITORY: smart-crm
-  _CLIENT_ORIGIN: '*'
+  _CLIENT_ORIGIN: 'https://smartcrm.fedhubsoftware.com'
   _JWT_SECRET: change-me
-  _PGHOST: 127.0.0.1
-  _PGPORT: '5432'
-  _PGUSER: postgres
-  _PGPASSWORD: postgres
-  _PGDATABASE: fhs_crm
+  _PGHOST: pg-2d4420c2-fedhubsoftware-34e5.k.aivencloud.com
+  _PGPORT: '26422'
+  _PGUSER: avnadmin
+  _PGPASSWORD: SET_ON_TRIGGER
+  _PGDATABASE: smart_crm
+  _PGSSLMODE: require
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -60,7 +61,7 @@ steps:
       - --min-instances=0
       - --max-instances=10
       - --timeout=300
-      - --set-env-vars=NODE_ENV=production,CLIENT_ORIGIN=${_CLIENT_ORIGIN},JWT_SECRET=${_JWT_SECRET},PGHOST=${_PGHOST},PGPORT=${_PGPORT},PGUSER=${_PGUSER},PGPASSWORD=${_PGPASSWORD},PGDATABASE=${_PGDATABASE}
+      - --set-env-vars=NODE_ENV=production,CLIENT_ORIGIN=${_CLIENT_ORIGIN},JWT_SECRET=${_JWT_SECRET},PGHOST=${_PGHOST},PGPORT=${_PGPORT},PGUSER=${_PGUSER},PGPASSWORD=${_PGPASSWORD},PGDATABASE=${_PGDATABASE},PGSSLMODE=${_PGSSLMODE}
 
   # Ensure public invoke (some orgs ignore --allow-unauthenticated on create).
   # allowFailure: trigger SA may lack setIamPolicy; service already uses --allow-unauthenticated.

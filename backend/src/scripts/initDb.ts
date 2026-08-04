@@ -1,4 +1,4 @@
-// Runs schema.sql then seed.sql against the configured database.
+// Runs schema.sql, pending migrations, then seed.sql against the configured database.
 // Usage: npm run db:init
 import fs from 'fs';
 import path from 'path';
@@ -7,15 +7,27 @@ import { pool } from '../shared/config/db';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dbDir = path.resolve(__dirname, '../../../database');
+const migrationsDir = path.join(dbDir, 'migrations');
+
+const runSqlFile = async (filePath: string): Promise<void> => {
+  const sql = fs.readFileSync(filePath, 'utf8');
+  console.log(`Applying ${path.relative(dbDir, filePath)} ...`);
+  await pool.query(sql);
+};
 
 const run = async (): Promise<void> => {
-  const schema = fs.readFileSync(path.join(dbDir, 'schema.sql'), 'utf8');
-  const seed = fs.readFileSync(path.join(dbDir, 'seed.sql'), 'utf8');
+  await runSqlFile(path.join(dbDir, 'schema.sql'));
 
-  console.log('Applying schema.sql ...');
-  await pool.query(schema);
-  console.log('Applying seed.sql ...');
-  await pool.query(seed);
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+
+  for (const file of migrationFiles) {
+    await runSqlFile(path.join(migrationsDir, file));
+  }
+
+  await runSqlFile(path.join(dbDir, 'seed.sql'));
 
   console.log('Database initialized successfully.');
   await pool.end();
