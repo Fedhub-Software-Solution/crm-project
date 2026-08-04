@@ -59,9 +59,9 @@ steps:
       - --memory=512Mi
       - --cpu=1
       - --min-instances=0
-      - --max-instances=10
+      - --max-instances=3
       - --timeout=300
-      - --set-env-vars=NODE_ENV=production,CLIENT_ORIGIN=${_CLIENT_ORIGIN},JWT_SECRET=${_JWT_SECRET},PGHOST=${_PGHOST},PGPORT=${_PGPORT},PGUSER=${_PGUSER},PGPASSWORD=${_PGPASSWORD},PGDATABASE=${_PGDATABASE},PGSSLMODE=${_PGSSLMODE}
+      - --set-env-vars=NODE_ENV=production,CLIENT_ORIGIN=${_CLIENT_ORIGIN},JWT_SECRET=${_JWT_SECRET},PGHOST=${_PGHOST},PGPORT=${_PGPORT},PGUSER=${_PGUSER},PGPASSWORD=${_PGPASSWORD},PGDATABASE=${_PGDATABASE},PGSSLMODE=${_PGSSLMODE},PGPOOL_MAX=3
 
   # Ensure public invoke (some orgs ignore --allow-unauthenticated on create).
   # allowFailure: trigger SA may lack setIamPolicy; service already uses --allow-unauthenticated.

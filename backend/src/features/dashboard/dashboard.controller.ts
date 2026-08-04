@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 const OPEN_STAGE_SQL = `LOWER(TRIM(s.name)) NOT IN ('won', 'lost')`;
 const TASK_OPEN_SQL = `LOWER(TRIM(COALESCE(st.name, ''))) NOT IN ('completed', 'complete', 'done')`;
 const INVOICE_OPEN_SQL = `LOWER(TRIM(COALESCE(i.status, ''))) <> 'paid'`;
-//test
+
 export const getDashboardStats = async (_req: Request, res: Response): Promise<void> => {
   const [
     clients,
