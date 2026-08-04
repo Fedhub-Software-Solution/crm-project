@@ -33,7 +33,8 @@ On every push to `main` (after the GitHub trigger is connected):
    - Event: Push to a branch
    - Branch: `^main$`
    - Config: `cloudbuild.yaml` (repository root)
-   - Included files (optional): `backend/**,cloudbuild.yaml,package.json`
+   - Included files (optional): two separate patterns — `backend/**` and `cloudbuild.yaml`  
+     (do **not** enter them as one comma-separated value; that blocks all builds)
 
 Or after the GitHub connection exists:
 
