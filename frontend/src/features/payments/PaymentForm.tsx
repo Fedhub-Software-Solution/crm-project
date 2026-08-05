@@ -8,12 +8,17 @@ import {
   useGetBankAccountsQuery,
   useGetPaymentGatewaysQuery,
   useGetCurrenciesQuery,
+  useGetClientsQuery,
 } from '../../shared/api/api';
 import { IconCheck } from '../../shared/components/Icons';
 import type { FinanceInvoice } from '../../shared/types';
 
 interface PaymentFormProps {
   id?: number;
+  /** Pre-select client when creating (e.g. from View Client). */
+  defaultClientId?: number;
+  /** Filter projects/invoices to this client and show a readonly client label. */
+  lockClient?: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }
@@ -32,14 +37,30 @@ async function readFileAsDataUrl(file: File) {
   });
 }
 
-export default function PaymentForm({ id, onClose, onSaved }: PaymentFormProps) {
+export default function PaymentForm({ id, defaultClientId, lockClient = false, onClose, onSaved }: PaymentFormProps) {
   const isEdit = Boolean(id);
   const { data: existing } = useGetPaymentQuery(id as number, { skip: !id });
-  const { data: projects = [] } = useGetProjectsQuery({});
-  const { data: invoices = [] } = useGetInvoicesQuery({});
+  const { data: allProjects = [] } = useGetProjectsQuery({});
+  const { data: invoices = [] } = useGetInvoicesQuery(defaultClientId ? { client_id: defaultClientId } : {});
   const { data: bankAccounts = [] } = useGetBankAccountsQuery({ status: 'Active' });
   const { data: gateways = [] } = useGetPaymentGatewaysQuery();
   const { data: currencies = [] } = useGetCurrenciesQuery();
+  const { data: clients = [] } = useGetClientsQuery({}, { skip: !defaultClientId });
+
+  const projects = useMemo(() => {
+    if (!defaultClientId) return allProjects;
+    return allProjects.filter(
+      (p) => !p.client_id || Number(p.client_id) === Number(defaultClientId)
+    );
+  }, [allProjects, defaultClientId]);
+
+  const clientName = useMemo(() => {
+    if (!defaultClientId) return '';
+    const client = clients.find((c) => Number(c.id) === Number(defaultClientId));
+    if (client) return client.company_name ? `${client.name} (${client.company_name})` : client.name;
+    const invWithClient = invoices.find((inv) => inv.client_name);
+    return invWithClient?.client_name || `Client #${defaultClientId}`;
+  }, [clients, defaultClientId, invoices]);
 
   const [projectId, setProjectId] = useState('');
   const [invoiceId, setInvoiceId] = useState('');
@@ -115,6 +136,10 @@ export default function PaymentForm({ id, onClose, onSaved }: PaymentFormProps) 
     if (Object.keys(nextErrors).length) return;
 
     const body = {
+      client_id: defaultClientId
+        || invoices.find((i) => String(i.id) === invoiceId)?.client_id
+        || projects.find((p) => String(p.id) === projectId)?.client_id
+        || null,
       project_id: projectId || null,
       invoice_id: invoiceId || null,
       paid_on: paidOn,
@@ -151,6 +176,13 @@ export default function PaymentForm({ id, onClose, onSaved }: PaymentFormProps) 
       <div className="form-section-title">Payment details</div>
       <div className="form-body">
         {formError && <div className="auth-error" style={{ marginBottom: 16 }}>{formError}</div>}
+
+        {lockClient && (
+          <div className="form-group">
+            <label className="form-label">Client</label>
+            <input className="form-control" value={clientName} readOnly disabled />
+          </div>
+        )}
 
         <div className="proposal-form-grid proposal-form-grid-4">
           <div className="form-group">

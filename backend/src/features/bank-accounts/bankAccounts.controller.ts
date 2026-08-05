@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { pool, query } from '../../shared/config/db';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT ba.*,
@@ -157,6 +158,7 @@ export const createBankAccount = async (req: Request, res: Response): Promise<vo
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const actorId = await resolveExistingUserId(req.user?.id);
     const { rows } = await client.query(
       `INSERT INTO bank_accounts (
         type, bank_name, sort_code, account_holder_name, account_number, account_type,
@@ -176,7 +178,7 @@ export const createBankAccount = async (req: Request, res: Response): Promise<vo
         data.status,
         data.logo_name,
         data.logo_url,
-        req.user?.id ?? null,
+        actorId,
       ]
     );
     const id = rows[0].id;
@@ -185,7 +187,7 @@ export const createBankAccount = async (req: Request, res: Response): Promise<vo
         `INSERT INTO bank_transactions (
           bank_account_id, txn_type, txn_kind, amount, balance_after, title, memo, transaction_date, created_by
         ) VALUES ($1,'credit','opening_balance',$2,$2,'Opening Balance',$3,CURRENT_DATE,$4)`,
-        [id, data.opening_balance, 'Opening balance', req.user?.id ?? null]
+        [id, data.opening_balance, 'Opening balance', actorId]
       );
     }
     await client.query('COMMIT');

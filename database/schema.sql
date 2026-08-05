@@ -55,6 +55,7 @@ DROP TABLE IF EXISTS client_sub_categories CASCADE;
 DROP TABLE IF EXISTS client_categories CASCADE;
 DROP TABLE IF EXISTS clients CASCADE;
 DROP TABLE IF EXISTS sticky_notes CASCADE;
+DROP TABLE IF EXISTS notifications CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 
 -- ============================================================
@@ -167,6 +168,24 @@ CREATE TABLE sticky_notes (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE notifications (
+    id            SERIAL PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    actor_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    type          VARCHAR(80) NOT NULL,
+    title         VARCHAR(255) NOT NULL,
+    message       TEXT NOT NULL DEFAULT '',
+    link          VARCHAR(500),
+    entity_type   VARCHAR(80),
+    entity_id     INTEGER,
+    is_read       BOOLEAN NOT NULL DEFAULT false,
+    read_at       TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_notifications_user_created ON notifications(user_id, created_at DESC);
+CREATE INDEX idx_notifications_user_unread ON notifications(user_id) WHERE is_read = false;
 
 -- ============================================================
 -- CLIENT CATEGORIES / SUB CATEGORIES
@@ -357,6 +376,16 @@ CREATE TABLE project_tasks (
     created_by      INTEGER REFERENCES users(id) ON DELETE SET NULL,
     is_pinned       BOOLEAN NOT NULL DEFAULT false,
     timer_started_at TIMESTAMPTZ,
+    is_private      BOOLEAN NOT NULL DEFAULT false,
+    is_billable     BOOLEAN NOT NULL DEFAULT false,
+    has_time_estimate BOOLEAN NOT NULL DEFAULT false,
+    is_dependent    BOOLEAN NOT NULL DEFAULT false,
+    depends_on_task_id INTEGER REFERENCES project_tasks(id) ON DELETE SET NULL,
+    is_recurring    BOOLEAN NOT NULL DEFAULT false,
+    repeat_interval INTEGER NOT NULL DEFAULT 1,
+    repeat_unit     VARCHAR(20) NOT NULL DEFAULT 'day',
+    repeat_cycles   INTEGER,
+    label           VARCHAR(100),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -527,14 +556,24 @@ CREATE TABLE client_payments (
 );
 
 CREATE TABLE client_contacts (
-    id         SERIAL PRIMARY KEY,
-    client_id  INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
-    title      VARCHAR(100),
-    name       VARCHAR(150) NOT NULL,
-    email      VARCHAR(150),
-    phone      VARCHAR(50),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                   SERIAL PRIMARY KEY,
+    client_id            INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    title                VARCHAR(100),
+    salutation           VARCHAR(50),
+    name                 VARCHAR(150) NOT NULL,
+    email                VARCHAR(150),
+    phone                VARCHAR(50),
+    password_hash        TEXT,
+    country              VARCHAR(100),
+    mobile               VARCHAR(50),
+    mobile_country_code  VARCHAR(20),
+    address              TEXT,
+    gender               VARCHAR(30),
+    language             VARCHAR(50) DEFAULT 'English',
+    login_allowed        BOOLEAN NOT NULL DEFAULT false,
+    avatar_url           TEXT,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE client_documents (

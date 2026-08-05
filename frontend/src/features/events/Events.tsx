@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
+import EventForm from './EventForm';
+import EventDetail from './EventDetail';
 import {
   useGetEventsQuery,
   useDeleteEventMutation,
@@ -13,6 +15,10 @@ import type { CrmEvent } from '../../shared/types';
 
 type CalView = 'month' | 'week' | 'day' | 'list';
 type LayoutMode = 'calendar' | 'table';
+type EventDrawer =
+  | { mode: 'add'; date?: string }
+  | { mode: 'edit'; id: number }
+  | { mode: 'detail'; id: number };
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = [
@@ -85,7 +91,6 @@ function IconListView(props: { size?: number }) {
 }
 
 export default function Events() {
-  const navigate = useNavigate();
   const [layout, setLayout] = useState<LayoutMode>('calendar');
   const [view, setView] = useState<CalView>('month');
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
@@ -97,6 +102,7 @@ export default function Events() {
   const [pendingDelete, setPendingDelete] = useState<CrmEvent | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [eventDrawer, setEventDrawer] = useState<EventDrawer | null>(null);
 
   const { data: users = [] } = useGetUsersQuery();
   const { data: clients = [] } = useGetClientsQuery({});
@@ -197,7 +203,7 @@ export default function Events() {
       title={`${ev.name} • ${ev.status}`}
       onClick={(e) => {
         e.stopPropagation();
-        navigate(`/events/${ev.id}/edit`);
+        setEventDrawer({ mode: 'detail', id: ev.id });
       }}
     >
       <span className="ws-cal-event-dot" style={{ background: ev.label_color || '#22c55e' }} />
@@ -255,15 +261,8 @@ export default function Events() {
 
         <div className="ws-events-actions">
           <div className="ws-events-actions-left">
-            <button type="button" className="btn btn-primary" onClick={() => navigate('/events/create')}>
+            <button type="button" className="btn btn-primary" onClick={() => setEventDrawer({ mode: 'add' })}>
               <IconPlus size={16} /> Add Event
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => window.alert('Recurring events will be available in a future update.')}
-            >
-              Recurring Event
             </button>
           </div>
           <div className="ws-layout-toggle">
@@ -339,7 +338,7 @@ export default function Events() {
                     events.map((ev) => (
                       <tr key={ev.id}>
                         <td>
-                          <button type="button" className="ws-cal-link" onClick={() => navigate(`/events/${ev.id}/edit`)}>
+                          <button type="button" className="ws-cal-link" onClick={() => setEventDrawer({ mode: 'detail', id: ev.id })}>
                             <span className="ws-cal-event-dot" style={{ background: ev.label_color }} />
                             {ev.name}
                           </button>
@@ -384,7 +383,7 @@ export default function Events() {
                         !inMonth && effectiveView === 'month' ? 'is-other' : '',
                         isToday ? 'is-today' : '',
                       ].filter(Boolean).join(' ')}
-                      onClick={() => navigate(`/events/create?date=${day.toISOString().slice(0, 10)}`)}
+                      onClick={() => setEventDrawer({ mode: 'add', date: day.toISOString().slice(0, 10) })}
                     >
                       <div className="ws-cal-daynum">
                         <span className={isToday ? 'ws-cal-today-num' : undefined}>{day.getDate()}</span>
@@ -403,6 +402,60 @@ export default function Events() {
           )}
         </div>
       </div>
+
+      <SlideOver
+        open={Boolean(eventDrawer)}
+        size={eventDrawer?.mode === 'detail' ? 'default' : 'wide'}
+        title={
+          eventDrawer?.mode === 'detail'
+            ? 'Event Details'
+            : eventDrawer?.mode === 'edit'
+              ? 'Edit Event'
+              : 'Add Event'
+        }
+        onClose={() => setEventDrawer(null)}
+      >
+        {eventDrawer?.mode === 'detail' && (
+          <EventDetail
+            key={`detail-${eventDrawer.id}`}
+            id={eventDrawer.id}
+            onClose={() => setEventDrawer(null)}
+            onEdit={(id) => setEventDrawer({ mode: 'edit', id })}
+            onDeleted={() => {
+              setEventDrawer(null);
+              setToast('Event deleted.');
+            }}
+            onStatusChanged={(status) => setToast(`Event marked as ${status}.`)}
+          />
+        )}
+        {eventDrawer && eventDrawer.mode !== 'detail' && (
+          <EventForm
+            key={
+              eventDrawer.mode === 'edit'
+                ? `edit-${eventDrawer.id}`
+                : `add-${eventDrawer.date || 'today'}`
+            }
+            id={eventDrawer.mode === 'edit' ? eventDrawer.id : undefined}
+            initialDate={eventDrawer.mode === 'add' ? eventDrawer.date : undefined}
+            onClose={() => {
+              if (eventDrawer.mode === 'edit') {
+                setEventDrawer({ mode: 'detail', id: eventDrawer.id });
+              } else {
+                setEventDrawer(null);
+              }
+            }}
+            onSaved={() => {
+              if (eventDrawer.mode === 'edit') {
+                setEventDrawer({ mode: 'detail', id: eventDrawer.id });
+                setToast('Event updated.');
+              } else {
+                setEventDrawer(null);
+                setToast('Event created.');
+              }
+            }}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}

@@ -88,6 +88,10 @@ const emptyForm = (): ProjectFormState => ({
 
 interface ProjectFormProps {
   id?: number;
+  /** Pre-select client when creating (e.g. from View Client). */
+  defaultClientId?: number;
+  /** Lock client field (no change / no Add Client). */
+  lockClient?: boolean;
   onClose?: () => void;
   onSaved?: () => void;
 }
@@ -171,7 +175,13 @@ function RadioEnable({
   );
 }
 
-export default function ProjectForm({ id, onClose, onSaved }: ProjectFormProps) {
+export default function ProjectForm({
+  id,
+  defaultClientId,
+  lockClient = false,
+  onClose,
+  onSaved,
+}: ProjectFormProps) {
   const isEdit = Boolean(id);
   const { data: project } = useGetProjectQuery(id!, { skip: !id });
   const { data: clients = [], refetch: refetchClients } = useGetClientsQuery({});
@@ -186,7 +196,10 @@ export default function ProjectForm({ id, onClose, onSaved }: ProjectFormProps) 
   const [createCategory] = useCreateProjectCategoryMutation();
   const [createLabel] = useCreateProjectLabelMutation();
 
-  const [form, setForm] = useState<ProjectFormState>(emptyForm());
+  const [form, setForm] = useState<ProjectFormState>(() => ({
+    ...emptyForm(),
+    client_id: defaultClientId ? String(defaultClientId) : '',
+  }));
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState('');
   const [otherOpen, setOtherOpen] = useState(true);
@@ -196,6 +209,11 @@ export default function ProjectForm({ id, onClose, onSaved }: ProjectFormProps) 
   const [showLabelInput, setShowLabelInput] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isEdit || !defaultClientId) return;
+    setForm((f) => (f.client_id ? f : { ...f, client_id: String(defaultClientId) }));
+  }, [defaultClientId, isEdit]);
 
   useEffect(() => {
     if (!project) return;
@@ -313,7 +331,7 @@ export default function ProjectForm({ id, onClose, onSaved }: ProjectFormProps) 
       without_deadline: form.without_deadline,
       category_id: form.category_id || null,
       department: form.department || undefined,
-      client_id: form.client_id || null,
+      client_id: form.client_id || (defaultClientId ? String(defaultClientId) : null),
       summary: form.summary,
       notes: form.notes,
       public_gantt: form.public_gantt,
@@ -355,7 +373,7 @@ export default function ProjectForm({ id, onClose, onSaved }: ProjectFormProps) 
 
   return (
     <>
-      <form className="detail-card project-form-card" onSubmit={(e) => void handleSubmit(e)}>
+      <form className="form-card project-form-card" onSubmit={(e) => void handleSubmit(e)}>
         <div className="form-section-title">Project Details</div>
         <div className="form-body">
           {formError && <div className="auth-error" style={{ marginBottom: 14 }}>{formError}</div>}
@@ -451,19 +469,32 @@ export default function ProjectForm({ id, onClose, onSaved }: ProjectFormProps) 
             </div>
             <div className="form-group">
               <label className="form-label">Client</label>
-              <div className="form-inline-add">
-                <select
+              {lockClient ? (
+                <input
                   className="form-control"
-                  value={form.client_id}
-                  onChange={(e) => set('client_id', e.target.value)}
-                >
-                  <option value="">--</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}{c.company_name ? ` (${c.company_name})` : ''}</option>
-                  ))}
-                </select>
-                <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
-              </div>
+                  value={(() => {
+                    const c = clients.find((x) => String(x.id) === form.client_id);
+                    if (!c) return form.client_id ? `Client #${form.client_id}` : '';
+                    return c.company_name ? `${c.name} (${c.company_name})` : c.name;
+                  })()}
+                  readOnly
+                  disabled
+                />
+              ) : (
+                <div className="form-inline-add">
+                  <select
+                    className="form-control"
+                    value={form.client_id}
+                    onChange={(e) => set('client_id', e.target.value)}
+                  >
+                    <option value="">--</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}{c.company_name ? ` (${c.company_name})` : ''}</option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
+                </div>
+              )}
             </div>
             {isEdit && (
               <>

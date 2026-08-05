@@ -12,6 +12,7 @@ interface UserRow extends QueryResultRow {
   designation: string | null;
   avatar_url: string | null;
   password_hash: string | null;
+  is_active?: boolean;
   salutation?: string | null;
   mobile?: string | null;
   country?: string | null;
@@ -25,7 +26,7 @@ const publicUser = (u: UserRow) => ({
   id: u.id,
   name: u.name,
   email: u.email,
-  role: u.role,
+  role: String(u.role || 'employee').toLowerCase(),
   designation: u.designation,
   avatar_url: u.avatar_url,
   salutation: u.salutation ?? null,
@@ -45,11 +46,19 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
-  const { rows } = await query<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER($1)', [email.trim()]);
+  const { rows } = await query<UserRow>(
+    `SELECT * FROM users WHERE LOWER(email) = LOWER($1)`,
+    [email.trim()]
+  );
   const user = rows[0];
 
   if (!user || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
     res.status(401).json({ message: 'Invalid email or password' });
+    return;
+  }
+
+  if (user.is_active === false) {
+    res.status(403).json({ message: 'This account is inactive. Contact an administrator.' });
     return;
   }
 

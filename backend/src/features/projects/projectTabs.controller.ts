@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { notifyUsers } from '../../shared/notifications/notify';
 
 const projectIdParam = (req: Request) => String(req.params.id);
 
@@ -160,6 +161,16 @@ export const addProjectMembers = async (req: Request, res: Response): Promise<vo
     [projectId]
   );
   await query('UPDATE client_projects SET members = $1 WHERE id = $2', [names[0]?.members || null, projectId]);
+  const { rows: projectRows } = await query('SELECT name FROM client_projects WHERE id = $1', [projectId]);
+  await notifyUsers(ids, {
+    actorId: req.user?.id,
+    type: 'project_member',
+    title: 'Added to project',
+    message: `You were added to project "${projectRows[0]?.name || projectId}".`,
+    link: `/work/projects/${projectId}`,
+    entityType: 'project',
+    entityId: projectId,
+  });
   const { rows } = await query(MEMBER_SELECT, [projectId]);
   res.status(201).json(rows);
 };

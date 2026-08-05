@@ -3,7 +3,9 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Header from '../../shared/components/Header';
 import PageTabs from '../../shared/components/PageTabs';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
+import SlideOver from '../../shared/components/SlideOver';
 import ContractSignatureModal from './ContractSignatureModal';
+import ContractForm from './ContractForm';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
 import {
   Avatar,
@@ -108,6 +110,7 @@ export default function ContractDetail() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<TabName>(tabFromSlug(searchParams.get('tab')));
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
@@ -410,7 +413,7 @@ export default function ContractDetail() {
                     }
                     setSignatureOpen(true);
                   }}
-                  onEdit={() => navigate(`/work/contracts/${contractId}/edit`)}
+                  onEdit={() => setEditOpen(true)}
                   onDownload={() => downloadContract(contract)}
                   onDelete={() => setDeleteOpen(true)}
                 />
@@ -630,6 +633,17 @@ export default function ContractDetail() {
           </div>
         )}
       </div>
+
+      <SlideOver open={editOpen} title="Update Contract" onClose={() => setEditOpen(false)}>
+        {editOpen && (
+          <ContractForm
+            key={`edit-${contractId}`}
+            id={contractId}
+            onClose={() => setEditOpen(false)}
+            onSaved={() => setEditOpen(false)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={deleteOpen}

@@ -13,10 +13,49 @@ import {
   useGetClientSubCategoriesQuery,
 } from '../../shared/api/api';
 import { RowActions, Avatar, StatusBadge, fmtDate } from '../../shared/components/common';
-import { IconPlus, IconImport, IconExport, IconSearch, IconFilter } from '../../shared/components/Icons';
+import { IconPlus, IconExport, IconSearch, IconFilter } from '../../shared/components/Icons';
 import type { Client } from '../../shared/types';
 
 type DrawerState = { mode: 'add' } | { mode: 'edit'; id: number } | null;
+
+function downloadClientsCsv(clients: Client[]) {
+  const header = [
+    'Id',
+    'Name',
+    'Company',
+    'Email',
+    'Mobile',
+    'Category',
+    'Sub Category',
+    'Status',
+    'City',
+    'Country',
+    'Created',
+  ];
+  const rows = clients.map((c) => [
+    String(c.id),
+    c.name || '',
+    c.company_name || '',
+    c.email || '',
+    c.mobile || '',
+    c.category || '',
+    c.sub_category || '',
+    c.status || '',
+    c.city || '',
+    c.country || '',
+    fmtDate(c.created_at),
+  ]);
+  const csv = [header, ...rows]
+    .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `clients-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function Clients() {
   const navigate = useNavigate();
@@ -42,19 +81,27 @@ export default function Clients() {
     [duration, customFrom, customTo]
   );
 
-  const queryArgs = useMemo(
-    () => ({
-      search: search || undefined,
-      from: dateRange.from,
-      to: dateRange.to,
-      category: category === 'all' ? undefined : category,
-      sub_category: subCategory === 'all' ? undefined : subCategory,
-      status: status === 'all' ? undefined : status,
-    }),
-    [search, dateRange.from, dateRange.to, category, subCategory, status]
-  );
+  const queryArgs = useMemo(() => {
+    const args: {
+      search?: string;
+      from?: string;
+      to?: string;
+      category?: string;
+      sub_category?: string;
+      status?: string;
+    } = {};
+    if (search) args.search = search;
+    if (dateRange.from) args.from = dateRange.from;
+    if (dateRange.to) args.to = dateRange.to;
+    if (category !== 'all') args.category = category;
+    if (subCategory !== 'all') args.sub_category = subCategory;
+    if (status !== 'all') args.status = status;
+    return args;
+  }, [search, dateRange.from, dateRange.to, category, subCategory, status]);
 
-  const { data: clients = [], isLoading, isFetching } = useGetClientsQuery(queryArgs);
+  const { data: clients = [], isLoading, isFetching } = useGetClientsQuery(queryArgs, {
+    refetchOnMountOrArgChange: true,
+  });
   const [deleteClient] = useDeleteClientMutation();
 
   useEffect(() => {
@@ -67,6 +114,14 @@ export default function Clients() {
   }, [category]);
 
   const closeDrawer = () => setDrawer(null);
+
+  const handleExport = () => {
+    if (!clients.length) {
+      window.alert('No clients to export for the current filters.');
+      return;
+    }
+    downloadClientsCsv(clients);
+  };
 
   const columns = useMemo<MRT_ColumnDef<Client>[]>(
     () => [
@@ -227,14 +282,16 @@ export default function Clients() {
           <button type="button" className="btn btn-primary" onClick={() => setDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Client
           </button>
-          <button type="button" className="btn"><IconImport size={16} /> Import</button>
-          <button type="button" className="btn"><IconExport size={16} /> Export</button>
+          <button type="button" className="btn" onClick={handleExport}>
+            <IconExport size={16} /> Export
+          </button>
         </div>
 
         <DataTable
           columns={columns}
           data={clients}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
         />
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   useCreateCreditNoteMutation,
   useGetCreditNoteQuery,
@@ -13,6 +13,10 @@ import { IconCheck } from '../../shared/components/Icons';
 
 interface CreditNoteFormProps {
   id?: number;
+  /** Pre-select client when creating (e.g. from View Client). */
+  defaultClientId?: number;
+  /** Lock client field (no change). */
+  lockClient?: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }
@@ -21,7 +25,7 @@ function todayStr() {
   return new Date().toISOString().slice(0, 10);
 }
 
-export default function CreditNoteForm({ id, onClose, onSaved }: CreditNoteFormProps) {
+export default function CreditNoteForm({ id, defaultClientId, lockClient = false, onClose, onSaved }: CreditNoteFormProps) {
   const isEdit = Boolean(id);
   const { data: existing } = useGetCreditNoteQuery(id as number, { skip: !id });
   const { data: nextNumber } = useGetNextCreditNoteNumberQuery(undefined, { skip: isEdit });
@@ -35,7 +39,7 @@ export default function CreditNoteForm({ id, onClose, onSaved }: CreditNoteFormP
 
   const [suffix, setSuffix] = useState('');
   const [invoiceId, setInvoiceId] = useState('');
-  const [clientId, setClientId] = useState('');
+  const [clientId, setClientId] = useState(defaultClientId ? String(defaultClientId) : '');
   const [name, setName] = useState('');
   const [total, setTotal] = useState('');
   const [currency, setCurrency] = useState('USD');
@@ -46,10 +50,23 @@ export default function CreditNoteForm({ id, onClose, onSaved }: CreditNoteFormP
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState('');
 
+  const effectiveClientId = clientId || (defaultClientId ? String(defaultClientId) : '');
+
+  const filteredInvoices = useMemo(() => {
+    if (!effectiveClientId) return invoices;
+    return invoices.filter((inv) => !inv.client_id || String(inv.client_id) === effectiveClientId);
+  }, [invoices, effectiveClientId]);
+
   useEffect(() => {
     if (isEdit || !nextNumber) return;
     setSuffix(nextNumber.suffix);
   }, [isEdit, nextNumber]);
+
+  useEffect(() => {
+    if (isEdit || !defaultClientId || !clients.length) return;
+    const idStr = String(defaultClientId);
+    setClientId((prev) => prev || idStr);
+  }, [isEdit, defaultClientId, clients]);
 
   useEffect(() => {
     if (!existing) return;
@@ -90,7 +107,7 @@ export default function CreditNoteForm({ id, onClose, onSaved }: CreditNoteFormP
     const body = {
       credit_note_no: `CN#${padded}`,
       invoice_id: invoiceId || null,
-      client_id: clientId || null,
+      client_id: effectiveClientId || null,
       name,
       total,
       currency,
@@ -141,7 +158,7 @@ export default function CreditNoteForm({ id, onClose, onSaved }: CreditNoteFormP
             <label className="form-label">Invoice</label>
             <select className="form-control" value={invoiceId} onChange={(e) => onInvoiceChange(e.target.value)}>
               <option value="">--</option>
-              {invoices.map((inv) => (
+              {filteredInvoices.map((inv) => (
                 <option key={inv.id} value={inv.id}>
                   {inv.invoice_no}{inv.client_name ? ` — ${inv.client_name}` : ''}
                 </option>
@@ -150,12 +167,25 @@ export default function CreditNoteForm({ id, onClose, onSaved }: CreditNoteFormP
           </div>
           <div className="form-group">
             <label className="form-label">Client</label>
-            <select className="form-control" value={clientId} onChange={(e) => setClientId(e.target.value)}>
-              <option value="">--</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
+            {lockClient ? (
+              <input
+                className="form-control"
+                value={(() => {
+                  const c = clients.find((x) => String(x.id) === effectiveClientId);
+                  if (!c) return effectiveClientId ? `Client #${effectiveClientId}` : '';
+                  return c.company_name ? `${c.name} (${c.company_name})` : c.name;
+                })()}
+                readOnly
+                disabled
+              />
+            ) : (
+              <select className="form-control" value={clientId} onChange={(e) => setClientId(e.target.value)}>
+                <option value="">--</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 

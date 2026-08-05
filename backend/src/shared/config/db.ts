@@ -1,27 +1,17 @@
 import pg from 'pg';
-import dotenv from 'dotenv';
 import type { QueryResult, QueryResultRow } from 'pg';
-
-dotenv.config();
+import { env } from './env';
 
 const { Pool } = pg;
 
-const sslMode = (process.env.PGSSLMODE || '').toLowerCase();
-const useSsl = sslMode === 'require' || sslMode === 'verify-ca' || sslMode === 'verify-full' || process.env.PGSSL === 'true';
-
-// Keep this small for Aiven / managed Postgres connection limits.
-// Cloud Run can run multiple instances; each instance opens up to `max` connections.
-const poolMax = Math.max(1, Number(process.env.PGPOOL_MAX) || 3);
-
 export const pool = new Pool({
-  host: process.env.PGHOST || 'localhost',
-  port: Number(process.env.PGPORT) || 5432,
-  user: process.env.PGUSER || 'postgres',
-  password: process.env.PGPASSWORD || 'postgres',
-  database: process.env.PGDATABASE || 'fhs_crm',
-  // Aiven and most managed Postgres require TLS (`sslmode=require`).
-  ssl: useSsl ? { rejectUnauthorized: false } : undefined,
-  max: poolMax,
+  host: env.pg.host,
+  port: env.pg.port,
+  user: env.pg.user,
+  password: env.pg.password,
+  database: env.pg.database,
+  ssl: env.pg.useSsl ? { rejectUnauthorized: false } : undefined,
+  max: env.pg.poolMax,
   idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: 15_000,
   allowExitOnIdle: true,

@@ -16,6 +16,29 @@ export interface User {
   google_calendar?: boolean;
 }
 
+export interface ManagedUser {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  designation?: string | null;
+  avatar_url?: string | null;
+  mobile?: string | null;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ManagedUserInput {
+  name: string;
+  email: string;
+  password?: string;
+  role?: string;
+  designation?: string | null;
+  mobile?: string | null;
+  is_active?: boolean;
+}
+
 export interface Client {
   id: number;
   salutation?: string | null;
@@ -106,6 +129,7 @@ export interface ClientProject {
   code?: string | null;
   name: string;
   members?: string | null;
+  member_ids?: number[];
   start_date?: string | null;
   deadline?: string | null;
   status: string;
@@ -171,9 +195,18 @@ export interface ClientContactRecord {
   id: number;
   client_id: number;
   title?: string | null;
+  salutation?: string | null;
   name: string;
   email?: string | null;
   phone?: string | null;
+  country?: string | null;
+  mobile?: string | null;
+  mobile_country_code?: string | null;
+  address?: string | null;
+  gender?: string | null;
+  language?: string | null;
+  login_allowed?: boolean;
+  avatar_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -421,6 +454,23 @@ export interface StickyNote {
 export interface StickyNoteInput {
   note: string;
   color?: string;
+}
+
+export interface AppNotification {
+  id: number;
+  user_id: number;
+  actor_id?: number | null;
+  actor_name?: string | null;
+  actor_avatar?: string | null;
+  type: string;
+  title: string;
+  message: string;
+  link?: string | null;
+  entity_type?: string | null;
+  entity_id?: number | null;
+  is_read: boolean;
+  read_at?: string | null;
+  created_at: string;
 }
 
 export interface LeadNote {
@@ -925,6 +975,16 @@ export interface ProjectTask {
   client_company?: string | null;
   is_pinned?: boolean;
   timer_running?: boolean;
+  is_private?: boolean;
+  is_billable?: boolean;
+  has_time_estimate?: boolean;
+  is_dependent?: boolean;
+  depends_on_task_id?: number | null;
+  is_recurring?: boolean;
+  repeat_interval?: number | null;
+  repeat_unit?: string | null;
+  repeat_cycles?: number | null;
+  label?: string | null;
   files_count?: number;
   subtasks_count?: number;
   comments_count?: number;
@@ -950,6 +1010,16 @@ export interface ProjectTaskInput {
   logged_minutes?: number | string;
   assigned_to?: number | string | null;
   code?: string;
+  is_private?: boolean;
+  is_billable?: boolean;
+  has_time_estimate?: boolean;
+  is_dependent?: boolean;
+  depends_on_task_id?: number | string | null;
+  is_recurring?: boolean;
+  repeat_interval?: number | string;
+  repeat_unit?: string;
+  repeat_cycles?: number | string | null;
+  label?: string | null;
 }
 
 export interface TaskCategory {
@@ -1313,6 +1383,93 @@ export interface InvoiceNumberPreview {
   full: string;
 }
 
+export interface TimelogPreviewItem {
+  task_id: number;
+  item_name: string;
+  description: string;
+  quantity: number;
+  unit_type: string;
+  unit_price: number;
+  amount: number;
+  total_minutes: number;
+}
+
+export interface TimelogPreview {
+  project: {
+    id: number;
+    name: string;
+    code?: string | null;
+    client_id?: number | null;
+    client_name?: string | null;
+    client_company?: string | null;
+  };
+  from: string;
+  to: string;
+  items: TimelogPreviewItem[];
+  total_minutes: number;
+  total_hours: number;
+}
+
+export interface RecurringInvoice {
+  id: number;
+  code: string;
+  client_id: number;
+  project_id?: number | null;
+  client_name?: string | null;
+  client_company?: string | null;
+  client_avatar?: string | null;
+  project_name?: string | null;
+  currency: string;
+  calculate_tax?: string;
+  bank_account?: string | null;
+  client_can_stop?: boolean;
+  show_shipping_address?: boolean;
+  enable_auto_pay?: boolean;
+  billing_frequency: string;
+  start_date: string;
+  immediate_start?: boolean;
+  total_count?: number | null;
+  next_invoice_date?: string | null;
+  status: string;
+  discount_value?: number | string;
+  discount_type?: string;
+  sub_total?: number | string;
+  tax_total?: number | string;
+  amount: number | string;
+  billing_address?: string | null;
+  shipping_address?: string | null;
+  note_for_recipient?: string | null;
+  terms?: string | null;
+  invoices_generated?: number;
+  items?: InvoiceItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecurringInvoiceInput {
+  code?: string;
+  client_id: number | string;
+  project_id?: number | string | null;
+  currency?: string;
+  calculate_tax?: string;
+  bank_account?: string;
+  client_can_stop?: boolean;
+  show_shipping_address?: boolean;
+  enable_auto_pay?: boolean;
+  billing_frequency: string;
+  start_date: string;
+  immediate_start?: boolean;
+  total_count?: number | string | null;
+  status?: string;
+  discount_value?: number | string;
+  discount_type?: string;
+  billing_address?: string;
+  shipping_address?: string;
+  note_for_recipient?: string;
+  terms?: string;
+  items?: InvoiceItem[];
+}
+
 export interface FinancePayment {
   id: number;
   code?: string | null;
@@ -1541,6 +1698,7 @@ export interface CrmEvent {
   host_id?: number | null;
   host_name?: string | null;
   status: string;
+  status_note?: string | null;
   send_reminder?: boolean;
   event_link?: string | null;
   file_name?: string | null;
@@ -1564,6 +1722,7 @@ export interface CrmEventInput {
   client_id: number | string;
   host_id?: number | string | null;
   status?: string;
+  status_note?: string | null;
   send_reminder?: boolean;
   event_link?: string;
   file_name?: string | null;

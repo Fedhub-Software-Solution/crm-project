@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { asyncHandler } from '../../shared/utils/asyncHandler';
+import { requireRole } from '../../shared/middleware/roles';
 import {
   getCompanySettings,
   updateCompanySettings,
@@ -21,18 +22,23 @@ import {
   createProfileDocument,
   deleteProfileDocument,
 } from './profile.controller';
+import { listUsers, createUser, updateUser } from './users.controller';
 
 const router = Router();
 
-router.get('/company', asyncHandler(getCompanySettings));
-router.put('/company', asyncHandler(updateCompanySettings));
+router.get('/company', requireRole('admin', 'manager'), asyncHandler(getCompanySettings));
+router.put('/company', requireRole('admin'), asyncHandler(updateCompanySettings));
 
-router.get('/addresses', asyncHandler(getBusinessAddresses));
-router.post('/addresses', asyncHandler(createBusinessAddress));
-router.get('/addresses/:id', asyncHandler(getBusinessAddress));
-router.put('/addresses/:id', asyncHandler(updateBusinessAddress));
-router.patch('/addresses/:id/default', asyncHandler(setDefaultBusinessAddress));
-router.delete('/addresses/:id', asyncHandler(deleteBusinessAddress));
+router.get('/addresses', requireRole('admin', 'manager'), asyncHandler(getBusinessAddresses));
+router.post('/addresses', requireRole('admin'), asyncHandler(createBusinessAddress));
+router.get('/addresses/:id', requireRole('admin', 'manager'), asyncHandler(getBusinessAddress));
+router.put('/addresses/:id', requireRole('admin'), asyncHandler(updateBusinessAddress));
+router.patch('/addresses/:id/default', requireRole('admin'), asyncHandler(setDefaultBusinessAddress));
+router.delete('/addresses/:id', requireRole('admin'), asyncHandler(deleteBusinessAddress));
+
+router.get('/users', requireRole('admin'), asyncHandler(listUsers));
+router.post('/users', requireRole('admin'), asyncHandler(createUser));
+router.put('/users/:id', requireRole('admin'), asyncHandler(updateUser));
 
 router.get('/profile', asyncHandler(getProfile));
 router.put('/profile', asyncHandler(updateProfile));

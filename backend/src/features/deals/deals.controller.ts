@@ -1,4 +1,5 @@
 import { query } from '../../shared/config/db';
+import { notifyUsers } from '../../shared/notifications/notify';
 import type { Request, Response } from 'express';
 import { logDealHistory } from './dealHistory';
 
@@ -100,6 +101,15 @@ export const createDeal = async (req: Request, res: Response): Promise<void> => 
      value, currency, products, close_date || null, next_follow_up || null, contact_details]
   );
   await logDealHistory(rows[0].id, req.user?.id, 'Deal Created', `Deal "${name}" was created`);
+  await notifyUsers([rows[0].agent_id, rows[0].watcher_id], {
+    actorId: req.user?.id,
+    type: 'deal_created',
+    title: 'Deal assigned to you',
+    message: `Deal "${name}" was created.`,
+    link: `/deals/${rows[0].id}`,
+    entityType: 'deal',
+    entityId: rows[0].id,
+  });
   res.status(201).json(rows[0]);
 };
 
@@ -122,6 +132,15 @@ export const updateDeal = async (req: Request, res: Response): Promise<void> => 
     return;
   }
   await logDealHistory(String(req.params.id), req.user?.id, 'Deal Updated', `Deal "${name}" was updated`);
+  await notifyUsers([rows[0].agent_id, rows[0].watcher_id], {
+    actorId: req.user?.id,
+    type: 'deal_updated',
+    title: 'Deal updated',
+    message: `Deal "${name}" was updated.`,
+    link: `/deals/${rows[0].id}`,
+    entityType: 'deal',
+    entityId: rows[0].id,
+  });
   res.json(rows[0]);
 };
 
@@ -135,6 +154,15 @@ export const updateDealStage = async (req: Request, res: Response): Promise<void
   }
   const stageName = stages[0]?.name || 'Unknown';
   await logDealHistory(String(req.params.id), req.user?.id, 'Stage Changed', `Stage set to "${stageName}"`);
+  await notifyUsers([rows[0].agent_id, rows[0].watcher_id], {
+    actorId: req.user?.id,
+    type: 'deal_stage',
+    title: 'Deal stage changed',
+    message: `Deal "${rows[0].name}" moved to "${stageName}".`,
+    link: `/deals/${rows[0].id}`,
+    entityType: 'deal',
+    entityId: rows[0].id,
+  });
   res.json(rows[0]);
 };
 

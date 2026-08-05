@@ -58,20 +58,29 @@ gcloud builds submit --config=cloudbuild.yaml .
 
 ## Database / env
 
-Cloud Run is wired to Aiven Postgres (`smart_crm`) with `PGSSLMODE=require` and
-`CLIENT_ORIGIN=https://smartcrm.fedhubsoftware.com`.
+Config is centralized in `backend/src/shared/config/env.ts`:
 
-Set `_PGPASSWORD` and a strong `_JWT_SECRET` on the Cloud Build trigger (Console →
-Triggers → smart-crm-backend → Edit → Substitution variables). Do not commit the DB password.
+| Environment | How config is loaded |
+|-------------|----------------------|
+| **Local** (`npm run dev`) | `backend/.env` (overrides leftover shell `PG*` vars) |
+| **Cloud Run** | Service / trigger env vars (`NODE_ENV=production`) |
 
-Frontend production build must set:
+**Local** — copy `backend/.env.example` → `backend/.env` (localhost Postgres, `PGSSLMODE=disable`).
 
-```bash
-# frontend/.env.production
-VITE_API_URL=https://smart-crm-api-6ylf2x2a7a-el.a.run.app/api
-```
+**Production** — set on Cloud Run / Cloud Build trigger:
 
-Then rebuild/redeploy the static frontend so the browser calls Cloud Run directly.
+- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`
+- `PGSSLMODE=require` (also auto-enabled for non-localhost hosts)
+- `PGPOOL_MAX=3`
+- `CLIENT_ORIGIN=https://smartcrm.fedhubsoftware.com` (comma-separated for multiple)
+- `JWT_SECRET` (strong secret)
+
+Frontend:
+
+- Local: no `VITE_API_URL` → Vite proxies `/api` to `:5000`
+- Production build: `frontend/.env.production` → Cloud Run `/api` URL
+
+Do not commit real DB passwords. Set `_PGPASSWORD` / `_JWT_SECRET` on the Cloud Build trigger.
 ## Health check
 
 ```bash

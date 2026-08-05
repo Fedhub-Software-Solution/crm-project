@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import PaymentForm from './PaymentForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetPaymentsQuery,
@@ -24,6 +26,7 @@ export default function Payments() {
   const [pendingDelete, setPendingDelete] = useState<FinancePayment | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [paymentDrawer, setPaymentDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const { data: clients = [] } = useGetClientsQuery({});
   const dateRange = useMemo(
@@ -94,7 +97,7 @@ export default function Payments() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'payments.csv';
+    a.download = `payments-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -203,7 +206,7 @@ export default function Payments() {
           <RowActions
             variant="payment"
             onView={() => navigate(`/finance/payments/${row.original.id}`)}
-            onEdit={() => navigate(`/finance/payments/${row.original.id}/edit`)}
+            onEdit={() => setPaymentDrawer({ mode: 'edit', id: row.original.id })}
             onDelete={() => setPendingDelete(row.original)}
           />
         ),
@@ -276,11 +279,8 @@ export default function Payments() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/payments/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setPaymentDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Payment
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/payments/bulk')}>
-            <IconPlus size={16} /> Add Bulk Payment
           </button>
           <button type="button" className="btn" onClick={handleExport}>
             <IconExport size={16} /> Export
@@ -291,10 +291,26 @@ export default function Payments() {
           columns={columns}
           data={payments}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
           tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(paymentDrawer)}
+        title={paymentDrawer?.mode === 'edit' ? 'Update Payment' : 'Add Payment'}
+        onClose={() => setPaymentDrawer(null)}
+      >
+        {paymentDrawer && (
+          <PaymentForm
+            key={paymentDrawer.mode === 'edit' ? `edit-${paymentDrawer.id}` : 'add'}
+            id={paymentDrawer.mode === 'edit' ? paymentDrawer.id : undefined}
+            onClose={() => setPaymentDrawer(null)}
+            onSaved={() => setPaymentDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

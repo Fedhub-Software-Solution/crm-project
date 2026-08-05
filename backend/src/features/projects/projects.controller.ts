@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT p.*,
@@ -226,6 +227,8 @@ export const createProject = async (req: Request, res: Response): Promise<void> 
     }
   }
 
+  const actorId = await resolveExistingUserId(req.user?.id);
+
   const { rows } = await query(
     `INSERT INTO client_projects (
       client_id, user_id, created_by, category_id, code, name, start_date, deadline, without_deadline,
@@ -236,7 +239,7 @@ export const createProject = async (req: Request, res: Response): Promise<void> 
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27
     ) RETURNING id`,
     [
-      f.client_id, req.user?.id ?? null, req.user?.id ?? null, f.category_id, f.code, f.name,
+      f.client_id, actorId, actorId, f.category_id, f.code, f.name,
       f.start_date, f.deadline, f.without_deadline, f.status, f.progress, f.department,
       f.summary, f.notes, f.public_gantt, f.public_task_board, f.task_approval, f.is_public,
       f.currency, f.budget, f.hours_estimate, f.progress_calc, f.allow_manual_time,
@@ -310,6 +313,7 @@ export const duplicateProject = async (req: Request, res: Response): Promise<voi
     res.status(404).json({ message: 'Project not found' });
     return;
   }
+  const actorId = await resolveExistingUserId(req.user?.id);
   const { rows } = await query(
     `INSERT INTO client_projects (
       client_id, user_id, created_by, category_id, code, name, start_date, deadline, without_deadline,
@@ -323,7 +327,7 @@ export const duplicateProject = async (req: Request, res: Response): Promise<voi
       notify_client, file_url, file_name
     FROM client_projects WHERE id = $1
     RETURNING id`,
-    [req.params.id, req.user?.id ?? null]
+    [req.params.id, actorId]
   );
   const newId = rows[0].id as number;
   await query(

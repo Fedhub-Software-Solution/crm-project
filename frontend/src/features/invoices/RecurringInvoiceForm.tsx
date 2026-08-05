@@ -1,0 +1,808 @@
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useCreateRecurringInvoiceMutation,
+  useGetRecurringInvoiceQuery,
+  useUpdateRecurringInvoiceMutation,
+  useGetClientsQuery,
+  useGetProjectsQuery,
+  useGetProductsQuery,
+  useGetTaxesQuery,
+  useGetBankAccountsQuery,
+  useGetUnitTypesQuery,
+  useGetCurrenciesQuery,
+} from '../../shared/api/api';
+import SlideOver from '../../shared/components/SlideOver';
+import { IconCheck, IconPlus, IconTrash } from '../../shared/components/Icons';
+import ProductForm from '../proposals/ProductForm';
+import ClientForm from '../clients/ClientForm';
+import type { InvoiceItem, Product } from '../../shared/types';
+
+interface RecurringInvoiceFormProps {
+  id?: number;
+  onClose: () => void;
+  onSaved?: () => void;
+}
+
+type LineItem = {
+  key: string;
+  product_id: string;
+  item_name: string;
+  description: string;
+  quantity: string;
+  unit_type: string;
+  unit_price: string;
+  tax_id: string;
+  tax_percent: string;
+  file_name: string;
+  file_url: string;
+};
+
+const BILLING_FREQUENCIES = [
+  { label: 'Daily', value: 'daily' },
+  { label: 'Weekly', value: 'weekly' },
+  { label: 'Bi-Weekly', value: 'bi-weekly' },
+  { label: 'Monthly', value: 'monthly' },
+  { label: 'Quarterly', value: 'quarterly' },
+  { label: 'Half-Yearly', value: 'half-yearly' },
+  { label: 'Annually', value: 'annually' },
+] as const;
+
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function emptyItem(): LineItem {
+  return {
+    key: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    product_id: '',
+    item_name: '',
+    description: '',
+    quantity: '1',
+    unit_type: 'Pcs',
+    unit_price: '0',
+    tax_id: '',
+    tax_percent: '0',
+    file_name: '',
+    file_url: '',
+  };
+}
+
+function moneyFmt(n: number) {
+  return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtDate(dateStr: string) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function addFrequency(date: Date, frequency: string): Date {
+  const d = new Date(date);
+  switch (frequency) {
+    case 'weekly':
+      d.setDate(d.getDate() + 7);
+      break;
+    case 'bi-weekly':
+      d.setDate(d.getDate() + 14);
+      break;
+    case 'monthly':
+      d.setMonth(d.getMonth() + 1);
+      break;
+    case 'quarterly':
+      d.setMonth(d.getMonth() + 3);
+      break;
+    case 'half-yearly':
+      d.setMonth(d.getMonth() + 6);
+      break;
+    case 'annually':
+      d.setFullYear(d.getFullYear() + 1);
+      break;
+    default:
+      d.setDate(d.getDate() + 1);
+  }
+  return d;
+}
+
+function toDateStr(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function normalizeFrequency(value: string): string {
+  const f = String(value || 'daily').toLowerCase().replace(/\s+/g, '-');
+  if (f === 'biweekly' || f === 'bi_weekly') return 'bi-weekly';
+  if (f === 'half_yearly' || f === 'halfyearly') return 'half-yearly';
+  if (f === 'yearly' || f === 'annual') return 'annually';
+  return BILLING_FREQUENCIES.some((x) => x.value === f) ? f : 'daily';
+}
+
+async function readFileAsDataUrl(file: File) {
+  if (file.size > 5 * 1024 * 1024) throw new Error('File must be under 5MB');
+  return new Promise<{ url: string; name: string }>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ url: String(reader.result), name: file.name });
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function buildBillingAddress(client?: {
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+}) {
+  if (!client) return '';
+  const cityLine = [client.city, client.state, client.postal_code].filter(Boolean).join(', ');
+  return [client.address, cityLine, client.country].filter(Boolean).join('\n');
+}
+
+export default function RecurringInvoiceForm({ id, onClose, onSaved }: RecurringInvoiceFormProps) {
+  const isEdit = Boolean(id);
+  const { data: existing } = useGetRecurringInvoiceQuery(id as number, { skip: !id });
+  const { data: clients = [], refetch: refetchClients } = useGetClientsQuery({});
+  const { data: products = [], refetch: refetchProducts } = useGetProductsQuery();
+  const { data: taxes = [] } = useGetTaxesQuery();
+  const { data: bankAccounts = [] } = useGetBankAccountsQuery({ status: 'Active' });
+  const { data: unitTypes = [] } = useGetUnitTypesQuery();
+  const { data: currencies = [] } = useGetCurrenciesQuery();
+
+  const [clientId, setClientId] = useState('');
+  const [projectId, setProjectId] = useState('');
+  const [currency, setCurrency] = useState('USD');
+  const [calculateTax, setCalculateTax] = useState('after_discount');
+  const [bankAccount, setBankAccount] = useState('');
+  const [clientCanStop, setClientCanStop] = useState(true);
+  const [showShippingAddress, setShowShippingAddress] = useState(false);
+  const [enableAutoPay, setEnableAutoPay] = useState(false);
+  const [shippingAddress, setShippingAddress] = useState('');
+  const [billingFrequency, setBillingFrequency] = useState('monthly');
+  const [startDate, setStartDate] = useState(todayStr());
+  const [immediateStart, setImmediateStart] = useState(false);
+  const [totalCount, setTotalCount] = useState('');
+  const [items, setItems] = useState<LineItem[]>([emptyItem()]);
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [discountValue, setDiscountValue] = useState('0');
+  const [discountType, setDiscountType] = useState<'percent' | 'fixed'>('percent');
+  const [note, setNote] = useState('');
+  const [terms, setTerms] = useState('Thank you for your business.');
+  const [productDrawer, setProductDrawer] = useState(false);
+  const [clientDrawer, setClientDrawer] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState('');
+
+  const [createRecurring, { isLoading: creating }] = useCreateRecurringInvoiceMutation();
+  const [updateRecurring, { isLoading: updating }] = useUpdateRecurringInvoiceMutation();
+  const saving = creating || updating;
+
+  const clientIdNum = clientId ? Number(clientId) : 0;
+  const { data: projects = [] } = useGetProjectsQuery(
+    clientIdNum ? { client_id: clientIdNum } : undefined,
+    { skip: !clientIdNum }
+  );
+
+  useEffect(() => {
+    if (!existing) return;
+    setClientId(existing.client_id ? String(existing.client_id) : '');
+    setProjectId(existing.project_id ? String(existing.project_id) : '');
+    setCurrency(existing.currency || 'USD');
+    setCalculateTax(existing.calculate_tax || 'after_discount');
+    setBankAccount(existing.bank_account || '');
+    setClientCanStop(existing.client_can_stop !== false);
+    setShowShippingAddress(Boolean(existing.show_shipping_address));
+    setEnableAutoPay(Boolean(existing.enable_auto_pay));
+    setShippingAddress(existing.shipping_address || '');
+    setBillingFrequency(normalizeFrequency(existing.billing_frequency));
+    setStartDate(existing.start_date ? String(existing.start_date).slice(0, 10) : todayStr());
+    setImmediateStart(Boolean(existing.immediate_start));
+    const tc = existing.total_count;
+    setTotalCount(tc === null || tc === undefined || Number(tc) === -1 ? '' : String(tc));
+    setDiscountValue(String(existing.discount_value ?? 0));
+    setDiscountType((existing.discount_type as 'percent' | 'fixed') || 'percent');
+    setNote(existing.note_for_recipient || '');
+    setTerms(existing.terms || 'Thank you for your business.');
+    if (existing.items?.length) {
+      setItems(
+        existing.items.map((item: InvoiceItem, index: number) => ({
+          key: `existing-${item.id || index}`,
+          product_id: item.product_id ? String(item.product_id) : '',
+          item_name: item.item_name || '',
+          description: item.description || '',
+          quantity: String(item.quantity ?? 1),
+          unit_type: item.unit_type || 'Pcs',
+          unit_price: String(item.unit_price ?? 0),
+          tax_id: item.tax_id ? String(item.tax_id) : '',
+          tax_percent: String(item.tax_percent ?? 0),
+          file_name: item.file_name || '',
+          file_url: item.file_url || '',
+        }))
+      );
+    }
+  }, [existing]);
+
+  const totals = useMemo(() => {
+    const rows = items.map((item) => {
+      const quantity = Math.max(0, Number(item.quantity) || 0);
+      const unitPrice = Math.max(0, Number(item.unit_price) || 0);
+      const taxPercent = Math.max(0, Number(item.tax_percent) || 0);
+      const line = quantity * unitPrice;
+      return { line, taxPercent };
+    });
+    const subTotal = rows.reduce((s, r) => s + r.line, 0);
+    const discRaw = Math.max(0, Number(discountValue) || 0);
+    const discount =
+      discountType === 'fixed'
+        ? Math.min(subTotal, discRaw)
+        : Math.min(subTotal, (subTotal * discRaw) / 100);
+
+    let taxTotal = 0;
+    const amounts = rows.map((r) => {
+      let taxable = r.line;
+      if (calculateTax === 'after_discount' && subTotal > 0) {
+        taxable = r.line - (discount * r.line) / subTotal;
+      }
+      const taxAmount = (taxable * r.taxPercent) / 100;
+      taxTotal += taxAmount;
+      return calculateTax === 'before_discount'
+        ? r.line + (r.line * r.taxPercent) / 100
+        : taxable + taxAmount;
+    });
+
+    if (calculateTax === 'before_discount') {
+      taxTotal = rows.reduce((s, r) => s + (r.line * r.taxPercent) / 100, 0);
+    }
+
+    const total =
+      calculateTax === 'before_discount'
+        ? subTotal + taxTotal - discount
+        : subTotal - discount + taxTotal;
+
+    return {
+      subTotal,
+      discount,
+      taxTotal,
+      total: Math.max(0, total),
+      amounts,
+    };
+  }, [items, discountValue, discountType, calculateTax]);
+
+  const schedulePreview = useMemo(() => {
+    const start = new Date(`${startDate}T00:00:00`);
+    const nextDate = Number.isNaN(start.getTime())
+      ? startDate
+      : toDateStr(addFrequency(start, billingFrequency));
+    const freqLabel =
+      BILLING_FREQUENCIES.find((f) => f.value === billingFrequency)?.label || billingFrequency;
+    return {
+      charge: `${currency} ${moneyFmt(totals.total)}`,
+      firstInvoice: startDate ? fmtDate(startDate) : '—',
+      nextInvoice: startDate ? fmtDate(nextDate) : '—',
+      frequencyLabel: freqLabel,
+    };
+  }, [startDate, billingFrequency, currency, totals.total]);
+
+  const updateItem = (key: string, patch: Partial<LineItem>) => {
+    setItems((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  };
+
+  const applyProduct = (product: Product, targetKey?: string) => {
+    const tax = taxes.find((t) => t.id === product.tax_id);
+    const patch: Partial<LineItem> = {
+      product_id: String(product.id),
+      item_name: product.name,
+      description: product.description || '',
+      unit_price: String(product.price ?? 0),
+      unit_type: product.unit_type || 'Pcs',
+      tax_id: product.tax_id ? String(product.tax_id) : '',
+      tax_percent: String(tax?.rate_percent ?? product.tax_rate ?? 0),
+      file_name: product.file_name || '',
+      file_url: product.file_url || '',
+    };
+    if (targetKey) {
+      updateItem(targetKey, patch);
+      return;
+    }
+    setItems((prev) => {
+      const blank = prev.find((p) => !p.item_name.trim());
+      if (blank) return prev.map((p) => (p.key === blank.key ? { ...p, ...patch } : p));
+      return [...prev, { ...emptyItem(), ...patch }];
+    });
+  };
+
+  const onSelectProduct = (productId: string) => {
+    setSelectedProductId(productId);
+    const product = products.find((p) => String(p.id) === productId);
+    if (product) applyProduct(product);
+  };
+
+  const onItemFile = async (key: string, e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const payload = await readFileAsDataUrl(file);
+      updateItem(key, { file_name: payload.name, file_url: payload.url });
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Upload failed');
+    }
+  };
+
+  const onClientChange = (value: string) => {
+    setClientId(value);
+    setProjectId('');
+  };
+
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const nextErrors: Record<string, string> = {};
+    if (!clientId) nextErrors.clientId = 'Client is required';
+    if (!billingFrequency) nextErrors.billingFrequency = 'Billing frequency is required';
+    if (!startDate) nextErrors.startDate = 'Start date is required';
+    const namedItems = items.filter((item) => item.item_name.trim());
+    if (!namedItems.length) nextErrors.items = 'Add at least one item with a name';
+    setErrors(nextErrors);
+    setFormError('');
+    if (Object.keys(nextErrors).length) return;
+
+    const client = clients.find((c) => String(c.id) === clientId);
+    const parsedTotalCount = totalCount.trim() === '' ? -1 : Number(totalCount);
+    const payloadItems = namedItems.map((item, index) => ({
+      product_id: item.product_id || null,
+      item_name: item.item_name.trim(),
+      description: item.description,
+      quantity: item.quantity,
+      unit_type: item.unit_type,
+      unit_price: item.unit_price,
+      tax_id: item.tax_id || null,
+      tax_percent: item.tax_percent,
+      file_name: item.file_name || null,
+      file_url: item.file_url || null,
+      sort_order: index,
+    }));
+
+    const body = {
+      client_id: clientId,
+      project_id: projectId || null,
+      currency,
+      calculate_tax: calculateTax,
+      bank_account: bankAccount,
+      client_can_stop: clientCanStop,
+      show_shipping_address: showShippingAddress,
+      enable_auto_pay: enableAutoPay,
+      billing_frequency: billingFrequency,
+      start_date: startDate,
+      immediate_start: immediateStart,
+      total_count: parsedTotalCount === -1 || !Number.isFinite(parsedTotalCount) ? -1 : parsedTotalCount,
+      discount_value: discountValue,
+      discount_type: discountType,
+      note_for_recipient: note,
+      terms,
+      shipping_address: showShippingAddress ? shippingAddress : '',
+      billing_address: buildBillingAddress(client),
+      items: payloadItems,
+    };
+
+    try {
+      if (isEdit && id) {
+        await updateRecurring({ id, ...body }).unwrap();
+      } else {
+        await createRecurring(body).unwrap();
+      }
+      onSaved?.();
+    } catch (err: unknown) {
+      const message =
+        err && typeof err === 'object' && 'data' in err
+          ? String(
+              (err as { data?: { message?: string } }).data?.message ||
+                'Could not save recurring invoice.'
+            )
+          : 'Could not save recurring invoice.';
+      setFormError(message);
+    }
+  };
+
+  return (
+    <>
+      <form className="form-card proposal-form" onSubmit={(ev) => void onSubmit(ev)} noValidate>
+        <div className="form-section-title">Invoice Details</div>
+        <div className="form-body">
+          {formError && <div className="auth-error" style={{ marginBottom: 16 }}>{formError}</div>}
+
+          <div className="proposal-form-grid proposal-form-grid-3">
+            <div className="form-group">
+              <label className="form-label">Client<span className="req">*</span></label>
+              <div className="form-inline-add">
+                <select
+                  className={`form-control ${errors.clientId ? 'is-invalid' : ''}`}
+                  value={clientId}
+                  onChange={(e) => onClientChange(e.target.value)}
+                >
+                  <option value="">--</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}{c.company_name ? ` — ${c.company_name}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
+              </div>
+              {errors.clientId && <div className="field-error">{errors.clientId}</div>}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Project</label>
+              <select
+                className="form-control"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                disabled={!clientId}
+              >
+                <option value="">--</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              {!clientId && <span className="form-hint">Select a client to load projects.</span>}
+              {Boolean(clientId) && projects.length === 0 && (
+                <span className="form-hint">No projects for this client.</span>
+              )}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Currency</label>
+              <select className="form-control" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                {currencies.map((c) => (
+                  <option key={c.id} value={c.code}>{c.code} ({c.symbol})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="proposal-form-grid proposal-form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Calculate Tax</label>
+              <select className="form-control" value={calculateTax} onChange={(e) => setCalculateTax(e.target.value)}>
+                <option value="after_discount">After Discount</option>
+                <option value="before_discount">Before Discount</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">Bank Account</label>
+              <select className="form-control" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)}>
+                <option value="">--</option>
+                {bankAccounts.map((b) => (
+                  <option key={b.id} value={`${b.bank_name} | ${b.account_holder_name}`}>
+                    {b.bank_name} | {b.account_holder_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, marginBottom: 16 }}>
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={clientCanStop}
+                onChange={(e) => setClientCanStop(e.target.checked)}
+              />
+              Client can stop recurring
+            </label>
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={showShippingAddress}
+                onChange={(e) => setShowShippingAddress(e.target.checked)}
+              />
+              Show Shipping Address
+            </label>
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={enableAutoPay}
+                onChange={(e) => setEnableAutoPay(e.target.checked)}
+              />
+              Enable Auto Pay
+            </label>
+          </div>
+
+          {showShippingAddress && (
+            <div className="form-group">
+              <label className="form-label">Shipping Address</label>
+              <textarea
+                className="form-control"
+                rows={4}
+                value={shippingAddress}
+                onChange={(e) => setShippingAddress(e.target.value)}
+                placeholder="e.g. 132, My Street, Kingston, New York 12401"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="form-section-title">Billing Schedule</div>
+        <div className="form-body">
+          <div className="proposal-form-grid proposal-form-grid-3">
+            <div className="form-group">
+              <label className="form-label">Billing Frequency<span className="req">*</span></label>
+              <select
+                className={`form-control ${errors.billingFrequency ? 'is-invalid' : ''}`}
+                value={billingFrequency}
+                onChange={(e) => setBillingFrequency(e.target.value)}
+              >
+                {BILLING_FREQUENCIES.map((f) => (
+                  <option key={f.value} value={f.value}>{f.label}</option>
+                ))}
+              </select>
+              {errors.billingFrequency && <div className="field-error">{errors.billingFrequency}</div>}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Start Date<span className="req">*</span></label>
+              <input
+                type="date"
+                className={`form-control ${errors.startDate ? 'is-invalid' : ''}`}
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
+              {errors.startDate && <div className="field-error">{errors.startDate}</div>}
+            </div>
+            <div className="form-group">
+              <label className="form-label">Total Count</label>
+              <input
+                className="form-control"
+                type="number"
+                min="-1"
+                step="1"
+                value={totalCount}
+                onChange={(e) => setTotalCount(e.target.value)}
+                placeholder="No. of billing cycles... set -1 for infinite"
+              />
+              <span className="form-hint">Leave empty or use -1 for infinite billing cycles.</span>
+            </div>
+          </div>
+
+          <label className="checkbox-inline" style={{ marginBottom: 16 }}>
+            <input
+              type="checkbox"
+              checked={immediateStart}
+              onChange={(e) => setImmediateStart(e.target.checked)}
+            />
+            Immediate start
+          </label>
+
+          <div className="recurring-schedule-preview">
+            <p style={{ margin: '0 0 8px' }}>
+              Customer will be charged <strong>{schedulePreview.charge}</strong> every{' '}
+              <strong>{schedulePreview.frequencyLabel.toLowerCase()}</strong>.
+            </p>
+            <p style={{ margin: '0 0 4px' }}>
+              First Invoice on <strong>{schedulePreview.firstInvoice}</strong>
+              {immediateStart ? ' (immediate)' : ''}.
+            </p>
+            <p style={{ margin: '0 0 4px' }}>
+              Next Invoice Date: <strong>{schedulePreview.nextInvoice}</strong>
+            </p>
+            <p style={{ margin: 0, color: 'var(--text-muted)' }}>And so on....</p>
+          </div>
+        </div>
+
+        <div className="form-section-title">Line Items</div>
+        <div className="form-body">
+          {errors.items && <div className="field-error" style={{ marginBottom: 12 }}>{errors.items}</div>}
+
+          <div className="proposal-product-toolbar">
+            <select
+              className="form-control"
+              value={selectedProductId}
+              onChange={(e) => onSelectProduct(e.target.value)}
+            >
+              <option value="">Select Product</option>
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <button type="button" className="btn" onClick={() => setProductDrawer(true)}>
+              Add
+            </button>
+          </div>
+
+          <div className="proposal-items-table">
+            <div className="proposal-items-head">
+              <span>Description</span>
+              <span>Quantity</span>
+              <span>Unit Price</span>
+              <span>Tax</span>
+              <span>Amount</span>
+              <span />
+            </div>
+            {items.map((item, index) => (
+              <div key={item.key} className="proposal-item-row">
+                <div className="proposal-item-desc">
+                  <input
+                    className="form-control"
+                    placeholder="Item Name"
+                    value={item.item_name}
+                    onChange={(e) => updateItem(item.key, { item_name: e.target.value })}
+                  />
+                  <textarea
+                    className="form-control"
+                    rows={2}
+                    placeholder="Enter Description (optional)"
+                    value={item.description}
+                    onChange={(e) => updateItem(item.key, { description: e.target.value })}
+                  />
+                </div>
+                <div className="proposal-item-qty">
+                  <input
+                    className="form-control"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={item.quantity}
+                    onChange={(e) => updateItem(item.key, { quantity: e.target.value })}
+                  />
+                  <select
+                    className="form-control"
+                    value={item.unit_type}
+                    onChange={(e) => updateItem(item.key, { unit_type: e.target.value })}
+                  >
+                    {unitTypes.map((u) => (
+                      <option key={u.id} value={u.name}>{u.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="proposal-item-price">
+                  <input
+                    className="form-control"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={item.unit_price}
+                    onChange={(e) => updateItem(item.key, { unit_price: e.target.value })}
+                  />
+                  <label className="file-dropzone file-dropzone-sm">
+                    <input type="file" hidden onChange={(e) => void onItemFile(item.key, e)} />
+                    {item.file_name || 'Choose a file'}
+                  </label>
+                </div>
+                <div>
+                  <select
+                    className="form-control"
+                    value={item.tax_id}
+                    onChange={(e) => {
+                      const tax = taxes.find((t) => String(t.id) === e.target.value);
+                      updateItem(item.key, {
+                        tax_id: e.target.value,
+                        tax_percent: String(tax?.rate_percent ?? 0),
+                      });
+                    }}
+                  >
+                    <option value="">Nothing selected</option>
+                    {taxes.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="proposal-item-amount">{moneyFmt(totals.amounts[index] || 0)}</div>
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    title="Remove item"
+                    onClick={() =>
+                      setItems((prev) =>
+                        prev.length === 1 ? [emptyItem()] : prev.filter((p) => p.key !== item.key)
+                      )
+                    }
+                  >
+                    <IconTrash size={16} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-ghost add-item-btn"
+            onClick={() => setItems((prev) => [...prev, emptyItem()])}
+          >
+            <IconPlus size={16} /> Add Item
+          </button>
+
+          <div className="proposal-totals">
+            <div className="proposal-total-row">
+              <span>Sub Total</span>
+              <strong>{moneyFmt(totals.subTotal)}</strong>
+            </div>
+            <div className="proposal-total-row proposal-discount-row">
+              <span>Discount</span>
+              <div className="proposal-discount-inputs">
+                <input
+                  className="form-control"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={discountValue}
+                  onChange={(e) => setDiscountValue(e.target.value)}
+                />
+                <select
+                  className="form-control"
+                  value={discountType}
+                  onChange={(e) => setDiscountType(e.target.value as 'percent' | 'fixed')}
+                >
+                  <option value="percent">%</option>
+                  <option value="fixed">{currency}</option>
+                </select>
+                <strong>{moneyFmt(totals.discount)}</strong>
+              </div>
+            </div>
+            <div className="proposal-total-row">
+              <span>Tax</span>
+              <strong>{moneyFmt(totals.taxTotal)}</strong>
+            </div>
+            <div className="proposal-total-row proposal-total-final">
+              <span>Total</span>
+              <strong>{moneyFmt(totals.total)}</strong>
+            </div>
+          </div>
+
+          <div className="proposal-form-grid proposal-form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Note for the recipient</label>
+              <textarea
+                className="form-control"
+                rows={4}
+                placeholder="e.g. Thank you for your business"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Terms and Conditions</label>
+              <textarea
+                className="form-control"
+                rows={4}
+                value={terms}
+                onChange={(e) => setTerms(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="form-footer">
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            <IconCheck size={16} /> {saving ? 'Saving…' : 'Save'}
+          </button>
+          <button type="button" className="link-cancel" onClick={onClose} disabled={saving}>
+            Cancel
+          </button>
+        </div>
+      </form>
+
+      <SlideOver open={productDrawer} title="Add Products" onClose={() => setProductDrawer(false)}>
+        <ProductForm
+          onClose={() => setProductDrawer(false)}
+          onSaved={(product, addMore) => {
+            applyProduct(product);
+            setSelectedProductId(String(product.id));
+            void refetchProducts();
+            if (!addMore) setProductDrawer(false);
+          }}
+        />
+      </SlideOver>
+
+      <SlideOver open={clientDrawer} title="Add Client" onClose={() => setClientDrawer(false)}>
+        <ClientForm
+          onClose={async () => {
+            const result = await refetchClients();
+            const latest = [...(result.data || [])].sort((a, b) => b.id - a.id)[0];
+            if (latest) {
+              onClientChange(String(latest.id));
+            }
+            setClientDrawer(false);
+          }}
+        />
+      </SlideOver>
+    </>
+  );
+}

@@ -1,4 +1,5 @@
 import { query } from '../../shared/config/db';
+import { createNotification, notifyUsers } from '../../shared/notifications/notify';
 import type { Request, Response } from 'express';
 
 const SELECT = `
@@ -41,19 +42,27 @@ export const getLeads = async (req: Request, res: Response): Promise<void> => {
   const params: unknown[] = [];
 
   if (search) {
-    params.push(`%${search}%`);
-    where.push(`(l.name ILIKE $${params.length} OR l.email ILIKE $${params.length} OR l.company_name ILIKE $${params.length})`);
+    params.push(`%${String(search)}%`);
+    where.push(`(
+      l.name ILIKE $${params.length}
+      OR l.email ILIKE $${params.length}
+      OR l.company_name ILIKE $${params.length}
+      OR l.mobile ILIKE $${params.length}
+      OR lo.name ILIKE $${params.length}
+      OR ab.name ILIKE $${params.length}
+      OR ls.name ILIKE $${params.length}
+    )`);
   }
   if (from) {
-    params.push(from);
+    params.push(String(from));
     where.push(`l.created_at >= $${params.length}::timestamptz`);
   }
   if (to) {
-    params.push(to);
+    params.push(String(to));
     where.push(`l.created_at < $${params.length}::timestamptz`);
   }
-  if (lead_source_id && lead_source_id !== 'all') {
-    params.push(lead_source_id);
+  if (lead_source_id && String(lead_source_id) !== 'all') {
+    params.push(Number(lead_source_id));
     where.push(`l.lead_source_id = $${params.length}`);
   }
 
@@ -86,7 +95,18 @@ export const createLead = async (req: Request, res: Response): Promise<void> => 
      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
     leadFields(req.body)
   );
-  res.status(201).json(rows[0]);
+  const lead = rows[0];
+  await createNotification({
+    userId: lead.lead_owner_id,
+    actorId: req.user?.id,
+    type: 'lead_assigned',
+    title: 'Lead assigned to you',
+    message: `${lead.name} was assigned as a new lead.`,
+    link: `/leads/${lead.id}`,
+    entityType: 'lead',
+    entityId: lead.id,
+  });
+  res.status(201).json(lead);
 };
 
 export const updateLead = async (req: Request, res: Response): Promise<void> => {
@@ -109,7 +129,18 @@ export const updateLead = async (req: Request, res: Response): Promise<void> => 
     res.status(404).json({ message: 'Lead not found' });
     return;
   }
-  res.json(rows[0]);
+  const lead = rows[0];
+  await createNotification({
+    userId: lead.lead_owner_id,
+    actorId: req.user?.id,
+    type: 'lead_updated',
+    title: 'Lead updated',
+    message: `${lead.name} was updated.`,
+    link: `/leads/${lead.id}`,
+    entityType: 'lead',
+    entityId: lead.id,
+  });
+  res.json(lead);
 };
 
 export const deleteLead = async (req: Request, res: Response): Promise<void> => {
@@ -145,7 +176,17 @@ export const convertLeadToClient = async (req: Request, res: Response): Promise<
     ]
   );
 
-  res.status(201).json(rows[0]);
+  const client = rows[0];
+  await notifyUsers([lead.lead_owner_id as number | null, lead.added_by as number | null], {
+    actorId: req.user?.id,
+    type: 'lead_converted',
+    title: 'Lead converted to client',
+    message: `${String(lead.name)} was converted to client ${client.name}.`,
+    link: `/clients/${client.id}`,
+    entityType: 'client',
+    entityId: client.id,
+  });
+  res.status(201).json(client);
 };
 
 export const getLeadNotes = async (req: Request, res: Response): Promise<void> => {
@@ -185,7 +226,10 @@ export const createLeadNote = async (req: Request, res: Response): Promise<void>
     return;
   }
 
-  const { rows: leads } = await query('SELECT id FROM lead_contacts WHERE id = $1', [req.params.id]);
+  const { rows: leads } = await query(
+    'SELECT id, name, lead_owner_id FROM lead_contacts WHERE id = $1',
+    [req.params.id]
+  );
   if (!leads.length) {
     res.status(404).json({ message: 'Lead not found' });
     return;
@@ -197,6 +241,18 @@ export const createLeadNote = async (req: Request, res: Response): Promise<void>
      RETURNING *`,
     [req.params.id, req.user?.id ?? null, title, noteType, details]
   );
+  if (noteType === 'public') {
+    await createNotification({
+      userId: leads[0].lead_owner_id,
+      actorId: req.user?.id,
+      type: 'lead_note',
+      title: 'New note on lead',
+      message: `Note "${title}" added on lead ${leads[0].name}.`,
+      link: `/leads/${req.params.id}`,
+      entityType: 'lead',
+      entityId: req.params.id,
+    });
+  }
   res.status(201).json(rows[0]);
 };
 

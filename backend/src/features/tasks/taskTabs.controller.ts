@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { createNotification, notifyUsers } from '../../shared/notifications/notify';
 
 const taskIdParam = (req: Request) => String(req.params.id);
 const USER = `u.name AS user_name, u.avatar_url AS user_avatar, u.designation AS user_designation`;
@@ -146,6 +147,16 @@ export const createSubTask = async (req: Request, res: Response): Promise<void> 
     ]
   );
   await addHistory(taskIdParam(req), req.user?.id, 'subtask_added', `Sub task "${title}" added`);
+  await createNotification({
+    userId: rows[0].assigned_to,
+    actorId: req.user?.id,
+    type: 'task_assigned',
+    title: 'Subtask assigned to you',
+    message: `Subtask "${title}" was assigned to you.`,
+    link: `/work/tasks/${taskIdParam(req)}`,
+    entityType: 'task',
+    entityId: rows[0].id,
+  });
   res.status(201).json(rows[0]);
 };
 
@@ -192,6 +203,20 @@ export const createTaskComment = async (req: Request, res: Response): Promise<vo
     [rows[0].id]
   );
   await addHistory(taskIdParam(req), req.user?.id, 'comment_added', 'Comment added');
+  const { rows: taskRows } = await query(
+    'SELECT id, title, assigned_to, created_by FROM project_tasks WHERE id = $1',
+    [taskIdParam(req)]
+  );
+  const task = taskRows[0];
+  await notifyUsers([task?.assigned_to, task?.created_by], {
+    actorId: req.user?.id,
+    type: 'task_comment',
+    title: 'New comment on task',
+    message: `Comment on "${task?.title || 'task'}": ${message.slice(0, 120)}`,
+    link: `/work/tasks/${taskIdParam(req)}`,
+    entityType: 'task',
+    entityId: taskIdParam(req),
+  });
   res.status(201).json(full[0]);
 };
 

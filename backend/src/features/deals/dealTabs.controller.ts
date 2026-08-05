@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { logDealHistory, ensureDeal } from './dealHistory';
 import { query } from '../../shared/config/db';
+import { notifyUsers } from '../../shared/notifications/notify';
 
 const dealIdParam = (req: Request) => String(req.params.id);
 const USER_SELECT = `u.name AS user_name, u.avatar_url AS user_avatar, u.designation AS user_designation`;
@@ -109,6 +110,20 @@ export const createDealFollowUp = async (req: Request, res: Response): Promise<v
   );
   await query('UPDATE deals SET next_follow_up = $1 WHERE id = $2', [nextFollowUp, dealIdParam(req)]);
   await logDealHistory(dealIdParam(req), req.user?.id, 'Follow Up Added', `Scheduled for ${nextFollowUp}`);
+  const { rows: dealRows } = await query(
+    'SELECT id, name, agent_id, watcher_id FROM deals WHERE id = $1',
+    [dealIdParam(req)]
+  );
+  const deal = dealRows[0];
+  await notifyUsers([deal?.agent_id, deal?.watcher_id], {
+    actorId: req.user?.id,
+    type: 'deal_follow_up',
+    title: 'Follow-up scheduled',
+    message: `Follow-up on "${deal?.name || 'deal'}" scheduled for ${nextFollowUp}.`,
+    link: `/deals/${dealIdParam(req)}`,
+    entityType: 'deal',
+    entityId: dealIdParam(req),
+  });
   res.status(201).json(rows[0]);
 };
 
@@ -290,6 +305,22 @@ export const createDealNote = async (req: Request, res: Response): Promise<void>
     [dealIdParam(req), req.user?.id ?? null, title, noteType, details]
   );
   await logDealHistory(dealIdParam(req), req.user?.id, 'Note Added', title);
+  if (noteType === 'public') {
+    const { rows: dealRows } = await query(
+      'SELECT id, name, agent_id, watcher_id FROM deals WHERE id = $1',
+      [dealIdParam(req)]
+    );
+    const deal = dealRows[0];
+    await notifyUsers([deal?.agent_id, deal?.watcher_id], {
+      actorId: req.user?.id,
+      type: 'deal_note',
+      title: 'New note on deal',
+      message: `Note "${title}" added on "${deal?.name || 'deal'}".`,
+      link: `/deals/${dealIdParam(req)}`,
+      entityType: 'deal',
+      entityId: dealIdParam(req),
+    });
+  }
   res.status(201).json(rows[0]);
 };
 

@@ -1,5 +1,8 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { notifyUsers } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
+import { getAuthRole } from '../../shared/middleware/roles';
 
 const SELECT = `
   SELECT e.*,
@@ -72,13 +75,29 @@ function pickBody(body: Record<string, unknown>) {
     file_name: body.file_name != null ? String(body.file_name).trim() || null : null,
     file_url: body.file_url != null ? String(body.file_url) || null : null,
     is_recurring: Boolean(body.is_recurring),
+    status_note:
+      body.status_note != null && String(body.status_note).trim() !== ''
+        ? String(body.status_note).trim()
+        : null,
   };
 }
 
 export const getEvents = async (req: Request, res: Response): Promise<void> => {
-  const { search, from, to, employee_id, client_id, status } = req.query;
+  const { search, from, to, employee_id, client_id, status, mine } = req.query;
   const where: string[] = [];
   const params: unknown[] = [];
+
+  if (mine === '1' || mine === 'true' || getAuthRole(req.user) === 'employee') {
+    const uid = Number(req.user?.id);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      res.json([]);
+      return;
+    }
+    params.push(uid);
+    where.push(
+      `(e.employee_id = $${params.length} OR e.host_id = $${params.length} OR e.created_by = $${params.length})`
+    );
+  }
 
   if (search) {
     params.push(`%${String(search)}%`);
@@ -94,7 +113,7 @@ export const getEvents = async (req: Request, res: Response): Promise<void> => {
     params.push(String(to));
     where.push(`e.starts_at < $${params.length}::timestamptz`);
   }
-  if (employee_id && employee_id !== 'all') {
+  if (employee_id && employee_id !== 'all' && getAuthRole(req.user) !== 'employee') {
     params.push(Number(employee_id));
     where.push(`e.employee_id = $${params.length}`);
   }
@@ -117,6 +136,16 @@ export const getEvent = async (req: Request, res: Response): Promise<void> => {
   if (!row) {
     res.status(404).json({ message: 'Event not found' });
     return;
+  }
+  if (getAuthRole(req.user) === 'employee' && req.user?.id) {
+    const uid = req.user.id;
+    const empId = row.employee_id != null ? Number(row.employee_id) : null;
+    const hostId = row.host_id != null ? Number(row.host_id) : null;
+    const created = row.created_by != null ? Number(row.created_by) : null;
+    if (empId !== uid && hostId !== uid && created !== uid) {
+      res.status(403).json({ message: 'You do not have permission to view this event.' });
+      return;
+    }
   }
   res.json(row);
 };
@@ -148,14 +177,14 @@ export const createEvent = async (req: Request, res: Response): Promise<void> =>
     return;
   }
 
-  const createdBy = req.user?.id ?? null;
+  const createdBy = await resolveExistingUserId(req.user?.id);
   const { rows } = await query(
     `INSERT INTO events (
       name, label_color, location, description, starts_at, ends_at,
       department_id, employee_id, client_id, host_id, status,
-      send_reminder, event_link, file_name, file_url, is_recurring, created_by
+      send_reminder, event_link, file_name, file_url, is_recurring, status_note, created_by
     ) VALUES (
-      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18
     ) RETURNING id`,
     [
       data.name,
@@ -174,11 +203,21 @@ export const createEvent = async (req: Request, res: Response): Promise<void> =>
       data.file_name,
       data.file_url,
       data.is_recurring,
+      data.status_note,
       createdBy,
     ]
   );
 
   const full = await getFull(rows[0].id);
+  await notifyUsers([data.employee_id, data.host_id], {
+    actorId: createdBy ?? undefined,
+    type: 'event_assigned',
+    title: 'Event scheduled',
+    message: `Event "${data.name}" was scheduled.`,
+    link: `/events`,
+    entityType: 'event',
+    entityId: rows[0].id,
+  });
   res.status(201).json(full);
 };
 
@@ -220,8 +259,9 @@ export const updateEvent = async (req: Request, res: Response): Promise<void> =>
       name = $1, label_color = $2, location = $3, description = $4,
       starts_at = $5, ends_at = $6, department_id = $7, employee_id = $8,
       client_id = $9, host_id = $10, status = $11, send_reminder = $12,
-      event_link = $13, file_name = $14, file_url = $15, is_recurring = $16
-     WHERE id = $17`,
+      event_link = $13, file_name = $14, file_url = $15, is_recurring = $16,
+      status_note = $17
+     WHERE id = $18`,
     [
       data.name,
       data.label_color,
@@ -239,11 +279,21 @@ export const updateEvent = async (req: Request, res: Response): Promise<void> =>
       data.file_name,
       data.file_url,
       data.is_recurring,
+      data.status_note,
       req.params.id,
     ]
   );
 
   const full = await getFull(String(req.params.id));
+  await notifyUsers([data.employee_id, data.host_id], {
+    actorId: req.user?.id,
+    type: 'event_updated',
+    title: 'Event updated',
+    message: `Event "${data.name}" was updated.`,
+    link: `/events`,
+    entityType: 'event',
+    entityId: req.params.id,
+  });
   res.json(full);
 };
 

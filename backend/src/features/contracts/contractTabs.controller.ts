@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
 
 const contractIdParam = (req: Request) => String(req.params.id);
 const USER_SELECT = `u.name AS user_name, u.avatar_url AS user_avatar, u.designation AS user_designation`;
@@ -44,6 +45,20 @@ export const createContractDiscussion = async (req: Request, res: Response): Pro
      WHERE d.id = $1`,
     [rows[0].id]
   );
+  const { rows: contractRows } = await query(
+    'SELECT id, contract_no, created_by FROM contracts WHERE id = $1',
+    [contractIdParam(req)]
+  );
+  await createNotification({
+    userId: contractRows[0]?.created_by,
+    actorId: req.user?.id,
+    type: 'contract_discussion',
+    title: 'New contract discussion',
+    message: `New comment on contract ${contractRows[0]?.contract_no || ''}: ${message.slice(0, 120)}`,
+    link: `/work/contracts/${contractIdParam(req)}`,
+    entityType: 'contract',
+    entityId: contractIdParam(req),
+  });
   res.status(201).json(full[0]);
 };
 

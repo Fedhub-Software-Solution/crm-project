@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT cn.*,
@@ -146,6 +147,7 @@ export const createCreditNote = async (req: Request, res: Response): Promise<voi
   }
 
   const creditNoteNo = data.credit_note_no || (await nextCreditNoteNo());
+  const actorId = await resolveExistingUserId(req.user?.id);
   const { rows } = await query(
     `INSERT INTO credit_notes (
       credit_note_no, invoice_id, client_id, name, total, currency,
@@ -163,7 +165,7 @@ export const createCreditNote = async (req: Request, res: Response): Promise<voi
       data.status,
       data.reason,
       data.note,
-      req.user?.id ?? null,
+      actorId,
     ]
   );
   res.status(201).json(await getFull(rows[0].id));

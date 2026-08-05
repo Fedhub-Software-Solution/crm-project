@@ -12,6 +12,8 @@ import { IconCheck } from '../../shared/components/Icons';
 
 interface EventFormProps {
   id?: number;
+  /** Prefill start/end date when creating (YYYY-MM-DD). Overrides ?date= query. */
+  initialDate?: string;
   onClose: () => void;
   onSaved?: () => void;
 }
@@ -52,9 +54,7 @@ async function readFileAsDataUrl(file: File) {
   });
 }
 
-const COLOR_PRESETS = ['#FF0000', '#F59E0B', '#10B981', '#3B82F6', '#8B5CF6', '#EC4899', '#111827'];
-
-export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
+export default function EventForm({ id, initialDate, onClose, onSaved }: EventFormProps) {
   const isEdit = Boolean(id);
   const [searchParams] = useSearchParams();
   const { data: existing } = useGetEventQuery(id as number, { skip: !id });
@@ -65,7 +65,7 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
   const [updateEvent, { isLoading: updating }] = useUpdateEventMutation();
   const saving = creating || updating;
 
-  const prefillDate = searchParams.get('date') || todayStr();
+  const prefillDate = initialDate || searchParams.get('date') || todayStr();
 
   const [name, setName] = useState('');
   const [labelColor, setLabelColor] = useState('#FF0000');
@@ -181,8 +181,8 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
   };
 
   return (
-    <form className="form-card proposal-form" onSubmit={(e) => void onSubmit(e)} noValidate>
-      <div className="form-section-title">Event Details</div>
+    <form className="form-card proposal-form event-form-card" onSubmit={(e) => void onSubmit(e)} noValidate>
+      <div className="form-section-title">{isEdit ? 'Edit Event' : 'Add Event'}</div>
       <div className="form-body">
         {formError && <div className="auth-error" style={{ marginBottom: 16 }}>{formError}</div>}
 
@@ -193,7 +193,6 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
               className={`form-control ${errors.name ? 'is-invalid' : ''}`}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Client kickoff meeting"
             />
             {errors.name && <div className="field-error">{errors.name}</div>}
           </div>
@@ -213,19 +212,6 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
                 onChange={(e) => setLabelColor(e.target.value.toUpperCase())}
                 title="Pick color"
               />
-              <span className="event-color-swatch" style={{ background: labelColor }} aria-hidden />
-            </div>
-            <div className="event-color-presets">
-              {COLOR_PRESETS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  className={`event-color-preset${labelColor.toUpperCase() === c ? ' active' : ''}`}
-                  style={{ background: c }}
-                  onClick={() => setLabelColor(c)}
-                  aria-label={c}
-                />
-              ))}
             </div>
           </div>
           <div className="form-group">
@@ -234,7 +220,6 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
               className={`form-control ${errors.location ? 'is-invalid' : ''}`}
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              placeholder="e.g. Conference Room A / Zoom"
             />
             {errors.location && <div className="field-error">{errors.location}</div>}
           </div>
@@ -242,15 +227,21 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
 
         <div className="form-group proposal-form-full">
           <label className="form-label">Description</label>
-          <div className="rich-editor rich-editor-lg">
+          <div className="rich-editor rich-editor-lg event-rich-editor">
             <div className="rich-toolbar">
-              <button type="button" onClick={() => runCmd('bold')}><b>B</b></button>
-              <button type="button" onClick={() => runCmd('italic')}><i>I</i></button>
-              <button type="button" onClick={() => runCmd('underline')}><u>U</u></button>
+              <button type="button" onClick={() => runCmd('bold')} title="Bold"><b>B</b></button>
+              <button type="button" onClick={() => runCmd('italic')} title="Italic"><i>I</i></button>
+              <button type="button" onClick={() => runCmd('underline')} title="Underline"><u>U</u></button>
+              <button type="button" onClick={() => runCmd('strikeThrough')} title="Strikethrough"><s>S</s></button>
               <span className="rich-toolbar-sep" />
-              <button type="button" onClick={() => runCmd('insertUnorderedList')}>• List</button>
-              <button type="button" onClick={() => runCmd('insertOrderedList')}>1. List</button>
-              <button type="button" onClick={() => runCmd('createLink', window.prompt('URL') || undefined)}>Link</button>
+              <button type="button" onClick={() => runCmd('insertUnorderedList')} title="Bullet list">•</button>
+              <button type="button" onClick={() => runCmd('insertOrderedList')} title="Numbered list">1.</button>
+              <span className="rich-toolbar-sep" />
+              <button type="button" onClick={() => runCmd('justifyLeft')} title="Align left">≣</button>
+              <button type="button" onClick={() => runCmd('justifyCenter')} title="Align center">≡</button>
+              <button type="button" onClick={() => runCmd('justifyRight')} title="Align right">≡</button>
+              <span className="rich-toolbar-sep" />
+              <button type="button" onClick={() => runCmd('createLink', window.prompt('URL') || undefined)} title="Link">Link</button>
             </div>
             <div
               ref={editorRef}
@@ -258,7 +249,7 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
               contentEditable
               role="textbox"
               aria-multiline="true"
-              data-placeholder="Write event description…"
+              data-placeholder=""
               onInput={() => setDescription(editorRef.current?.innerHTML || '')}
               suppressContentEditableWarning
             />
@@ -378,7 +369,7 @@ export default function EventForm({ id, onClose, onSaved }: EventFormProps) {
         </div>
 
         <div className="proposal-form-grid proposal-form-grid-2">
-          <div className="form-group" style={{ justifyContent: 'flex-end', paddingTop: 28 }}>
+          <div className="form-group event-reminder-group">
             <label className="checkbox-label">
               <input
                 type="checkbox"

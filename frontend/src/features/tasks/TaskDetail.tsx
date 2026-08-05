@@ -3,6 +3,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Header from '../../shared/components/Header';
 import PageTabs from '../../shared/components/PageTabs';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
+import SlideOver from '../../shared/components/SlideOver';
+import TaskForm from './TaskForm';
 import { Avatar, RowActions, fmtDate, fmtRelative } from '../../shared/components/common';
 import { IconCheck, IconClose, IconPlus, IconTrash } from '../../shared/components/Icons';
 import {
@@ -123,6 +125,7 @@ export default function TaskDetail() {
   const [activeTab, setActiveTab] = useState<TabName>(tabFromSlug(searchParams.get('tab')));
   const [toast, setToast] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -309,7 +312,7 @@ export default function TaskDetail() {
               </button>
             )}
             <RowActions
-              onEdit={() => navigate(`/work/tasks/${taskId}/edit`)}
+              onEdit={() => setEditOpen(true)}
               onDuplicate={() =>
                 void duplicateTask(taskId).unwrap().then(() => setToast('Task duplicated.'))
               }
@@ -650,6 +653,22 @@ export default function TaskDetail() {
           </div>
         </div>
       </div>
+
+      <SlideOver
+        open={editOpen}
+        title={task?.is_recurring ? 'Update Recurring Task' : 'Update Task'}
+        onClose={() => setEditOpen(false)}
+      >
+        {editOpen && (
+          <TaskForm
+            key={`edit-${taskId}`}
+            id={taskId}
+            recurringMode={Boolean(task?.is_recurring)}
+            onClose={() => setEditOpen(false)}
+            onSaved={() => setEditOpen(false)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={deleteOpen}

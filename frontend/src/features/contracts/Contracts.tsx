@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
+import SlideOver from '../../shared/components/SlideOver';
 import ContractSignatureModal from './ContractSignatureModal';
+import ContractForm from './ContractForm';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
@@ -13,8 +15,44 @@ import {
   useGetContractTypesQuery,
 } from '../../shared/api/api';
 import { RowActions, Avatar, money, fmtDate } from '../../shared/components/common';
-import { IconPlus, IconExport, IconSearch, IconTemplate } from '../../shared/components/Icons';
+import { IconPlus, IconExport, IconSearch } from '../../shared/components/Icons';
 import type { Contract } from '../../shared/types';
+
+type ContractDrawer = { mode: 'add' } | { mode: 'edit'; id: number };
+
+function csvEscape(value: string | number | null | undefined) {
+  const text = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+function exportContractsCsv(rows: Contract[]) {
+  const header = ['#', 'Subject', 'Client', 'Company', 'Project', 'Amount', 'Currency', 'Start Date', 'End Date', 'Type'];
+  const lines = [
+    header.join(','),
+    ...rows.map((c) =>
+      [
+        c.contract_no,
+        c.subject,
+        c.client_name || '',
+        c.client_company || '',
+        c.project_name || '',
+        c.amount ?? '',
+        c.currency || '',
+        c.start_date || '',
+        c.end_date || '',
+        c.contract_type || '',
+      ].map(csvEscape).join(',')
+    ),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `contracts-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function downloadContract(contract: Contract) {
   const lines = [
@@ -52,6 +90,7 @@ export default function Contracts() {
   const [deleting, setDeleting] = useState(false);
   const [signatureContract, setSignatureContract] = useState<Contract | null>(null);
   const [toast, setToast] = useState('');
+  const [drawer, setDrawer] = useState<ContractDrawer | null>(null);
 
   const { data: clients = [] } = useGetClientsQuery({});
   const { data: types = [] } = useGetContractTypesQuery();
@@ -198,7 +237,7 @@ export default function Contracts() {
             onCompanySignature={() => void handleSign(row.original)}
             onPublicLink={() => handlePublicLink(row.original)}
             onCopy={() => void handleCopy(row.original)}
-            onEdit={() => navigate(`/work/contracts/${row.original.id}/edit`)}
+            onEdit={() => setDrawer({ mode: 'edit', id: row.original.id })}
             onDelete={() => setPendingDelete(row.original)}
             onDownload={() => downloadContract(row.original)}
           />
@@ -262,20 +301,37 @@ export default function Contracts() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/work/contracts/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Create Contract
           </button>
-          <button type="button" className="btn"><IconTemplate size={16} /> Contract Template</button>
-          <button type="button" className="btn"><IconExport size={16} /> Export</button>
+          <button type="button" className="btn" onClick={() => exportContractsCsv(contracts)}>
+            <IconExport size={16} /> Export
+          </button>
         </div>
 
         <DataTable
           columns={columns}
           data={contracts}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(drawer)}
+        title={drawer?.mode === 'edit' ? 'Update Contract' : 'Add Contract'}
+        onClose={() => setDrawer(null)}
+      >
+        {drawer && (
+          <ContractForm
+            key={drawer.mode === 'edit' ? `edit-${drawer.id}` : 'add'}
+            id={drawer.mode === 'edit' ? drawer.id : undefined}
+            onClose={() => setDrawer(null)}
+            onSaved={() => setDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

@@ -1,5 +1,8 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
+import { getAuthRole } from '../../shared/middleware/roles';
 
 const TASK_SELECT = `
   SELECT t.*,
@@ -60,6 +63,39 @@ function parseOptionalId(value: unknown): number | null {
   const n = Number(value);
   if (!Number.isInteger(n) || n <= 0) return null;
   return n;
+}
+
+function parseRepeatUnit(value: unknown): string {
+  const unit = String(value || 'day').toLowerCase();
+  if (unit === 'week' || unit === 'weeks' || unit === 'week(s)') return 'week';
+  if (unit === 'month' || unit === 'months' || unit === 'month(s)') return 'month';
+  if (unit === 'year' || unit === 'years' || unit === 'year(s)') return 'year';
+  return 'day';
+}
+
+function parseTaskExtras(body: Record<string, unknown>) {
+  const isRecurring = Boolean(body.is_recurring);
+  const hasTimeEstimate = Boolean(body.has_time_estimate);
+  return {
+    milestone_id: parseOptionalId(body.milestone_id),
+    is_private: Boolean(body.is_private),
+    is_billable: Boolean(body.is_billable),
+    has_time_estimate: hasTimeEstimate,
+    is_dependent: Boolean(body.is_dependent),
+    depends_on_task_id: Boolean(body.is_dependent) ? parseOptionalId(body.depends_on_task_id) : null,
+    is_recurring: isRecurring,
+    repeat_interval: isRecurring ? Math.max(1, Number(body.repeat_interval) || 1) : 1,
+    repeat_unit: isRecurring ? parseRepeatUnit(body.repeat_unit) : 'day',
+    repeat_cycles: isRecurring
+      ? (body.repeat_cycles != null && String(body.repeat_cycles).trim() !== ''
+        ? Math.max(1, Number(body.repeat_cycles) || 1)
+        : null)
+      : null,
+    label: body.label != null && String(body.label).trim() ? String(body.label).trim() : null,
+    estimated_minutes: hasTimeEstimate || body.estimated_minutes != null
+      ? Number(body.estimated_minutes) || 0
+      : 0,
+  };
 }
 
 async function ensureProjectStatuses(projectId: number): Promise<void> {
@@ -125,8 +161,10 @@ async function getFullTask(id: string | number) {
 }
 
 export const getTasks = async (req: Request, res: Response): Promise<void> => {
-  const { search, status, from, to, assigned_to, project_id, hide_completed, my_tasks, pinned, date_field } =
-    req.query;
+  const {
+    search, status, from, to, assigned_to, project_id, hide_completed, my_tasks, pinned,
+    date_field, recurring, priority,
+  } = req.query;
   const clauses: string[] = ['t.parent_task_id IS NULL'];
   const params: unknown[] = [];
   let i = 1;
@@ -166,13 +204,28 @@ export const getTasks = async (req: Request, res: Response): Promise<void> => {
     params.push(Number(project_id));
     i += 1;
   }
+  if (priority && priority !== 'all') {
+    clauses.push(`LOWER(t.priority) = LOWER($${i})`);
+    params.push(String(priority));
+    i += 1;
+  }
   if (my_tasks === 'true' && req.user?.id) {
     clauses.push(`t.assigned_to = $${i}`);
     params.push(req.user.id);
     i += 1;
   }
+  if (getAuthRole(req.user) === 'employee' && req.user?.id) {
+    clauses.push(`(t.assigned_to = $${i} OR t.created_by = $${i})`);
+    params.push(req.user.id);
+    i += 1;
+  }
   if (pinned === 'true') {
     clauses.push('t.is_pinned = true');
+  }
+  if (recurring === 'true') {
+    clauses.push('t.is_recurring = true');
+  } else if (recurring === 'false') {
+    clauses.push('t.is_recurring = false');
   }
 
   const { rows } = await query(
@@ -187,6 +240,15 @@ export const getTask = async (req: Request, res: Response): Promise<void> => {
   if (!task) {
     res.status(404).json({ message: 'Task not found' });
     return;
+  }
+  if (getAuthRole(req.user) === 'employee' && req.user?.id) {
+    const uid = req.user.id;
+    const assigned = task.assigned_to != null ? Number(task.assigned_to) : null;
+    const created = task.created_by != null ? Number(task.created_by) : null;
+    if (assigned !== uid && created !== uid) {
+      res.status(403).json({ message: 'You do not have permission to view this task.' });
+      return;
+    }
   }
   res.json(task);
 };
@@ -224,15 +286,25 @@ export const createTask = async (req: Request, res: Response): Promise<void> => 
     req.body?.status_name ? String(req.body.status_name) : 'Incomplete'
   );
   const code = req.body?.code ? String(req.body.code) : await nextTaskCode(projectId);
+  const extras = parseTaskExtras(req.body || {});
+  if (extras.is_recurring && extras.repeat_cycles == null) {
+    res.status(400).json({ message: 'Cycles is required for recurring tasks' });
+    return;
+  }
+  const createdBy = await resolveExistingUserId(req.user?.id);
 
   const { rows } = await query(
     `INSERT INTO project_tasks (
-      project_id, category_id, status_id, code, title, description, priority,
+      project_id, milestone_id, category_id, status_id, code, title, description, priority,
       start_date, due_date, without_due_date, estimated_minutes, logged_minutes,
-      assigned_to, created_by
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      assigned_to, created_by, is_private, is_billable, has_time_estimate, is_dependent,
+      depends_on_task_id, is_recurring, repeat_interval, repeat_unit, repeat_cycles, label
+    ) VALUES (
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25
+    ) RETURNING id`,
     [
       projectId,
+      extras.milestone_id,
       parseOptionalId(req.body?.category_id),
       statusId,
       code,
@@ -242,14 +314,35 @@ export const createTask = async (req: Request, res: Response): Promise<void> => 
       startDate,
       dueDate,
       withoutDueDate,
-      Number(req.body?.estimated_minutes) || 0,
+      extras.estimated_minutes,
       Number(req.body?.logged_minutes) || 0,
       parseOptionalId(req.body?.assigned_to),
-      req.user?.id ?? null,
+      createdBy,
+      extras.is_private,
+      extras.is_billable,
+      extras.has_time_estimate,
+      extras.is_dependent,
+      extras.depends_on_task_id,
+      extras.is_recurring,
+      extras.repeat_interval,
+      extras.repeat_unit,
+      extras.repeat_cycles,
+      extras.label,
     ]
   );
   await addHistory(rows[0].id, req.user?.id, 'created', `Task "${title}" created`);
-  res.status(201).json(await getFullTask(rows[0].id));
+  const task = await getFullTask(rows[0].id);
+  await createNotification({
+    userId: task?.assigned_to as number | null | undefined,
+    actorId: req.user?.id,
+    type: 'task_assigned',
+    title: 'Task assigned to you',
+    message: `Task "${title}" was assigned to you.`,
+    link: `/work/tasks/${rows[0].id}`,
+    entityType: 'task',
+    entityId: rows[0].id,
+  });
+  res.status(201).json(task);
 };
 
 export const updateTask = async (req: Request, res: Response): Promise<void> => {
@@ -290,14 +383,24 @@ export const updateTask = async (req: Request, res: Response): Promise<void> => 
       ? new Date().toISOString().slice(0, 10)
       : null;
 
+  const extras = parseTaskExtras(req.body || {});
+  if (extras.is_recurring && extras.repeat_cycles == null) {
+    res.status(400).json({ message: 'Cycles is required for recurring tasks' });
+    return;
+  }
+
   await query(
     `UPDATE project_tasks SET
-      project_id=$1, category_id=$2, status_id=$3, title=$4, description=$5, priority=$6,
-      start_date=$7, due_date=$8, without_due_date=$9, completed_on=$10,
-      estimated_minutes=$11, logged_minutes=$12, assigned_to=$13
-     WHERE id=$14`,
+      project_id=$1, milestone_id=$2, category_id=$3, status_id=$4, title=$5, description=$6, priority=$7,
+      start_date=$8, due_date=$9, without_due_date=$10, completed_on=$11,
+      estimated_minutes=$12, logged_minutes=$13, assigned_to=$14,
+      is_private=$15, is_billable=$16, has_time_estimate=$17, is_dependent=$18,
+      depends_on_task_id=$19, is_recurring=$20, repeat_interval=$21, repeat_unit=$22,
+      repeat_cycles=$23, label=$24
+     WHERE id=$25`,
     [
       projectId,
+      extras.milestone_id,
       parseOptionalId(req.body?.category_id),
       statusId,
       title,
@@ -307,14 +410,50 @@ export const updateTask = async (req: Request, res: Response): Promise<void> => 
       dueDate,
       withoutDueDate,
       completedOn,
-      Number(req.body?.estimated_minutes) || 0,
+      extras.estimated_minutes,
       Number(req.body?.logged_minutes) || 0,
       parseOptionalId(req.body?.assigned_to),
+      extras.is_private,
+      extras.is_billable,
+      extras.has_time_estimate,
+      extras.is_dependent,
+      extras.depends_on_task_id,
+      extras.is_recurring,
+      extras.repeat_interval,
+      extras.repeat_unit,
+      extras.repeat_cycles,
+      extras.label,
       req.params.id,
     ]
   );
   await addHistory(String(req.params.id), req.user?.id, 'updated', `Task "${title}" updated`);
-  res.json(await getFullTask(String(req.params.id)));
+  const task = await getFullTask(String(req.params.id));
+  const prevAssignee = existing.assigned_to ? Number(existing.assigned_to) : null;
+  const nextAssignee = task?.assigned_to ? Number(task.assigned_to) : null;
+  if (nextAssignee && nextAssignee !== prevAssignee) {
+    await createNotification({
+      userId: nextAssignee,
+      actorId: req.user?.id,
+      type: 'task_assigned',
+      title: 'Task assigned to you',
+      message: `Task "${title}" was assigned to you.`,
+      link: `/work/tasks/${req.params.id}`,
+      entityType: 'task',
+      entityId: req.params.id,
+    });
+  } else {
+    await createNotification({
+      userId: nextAssignee,
+      actorId: req.user?.id,
+      type: 'task_updated',
+      title: 'Task updated',
+      message: `Task "${title}" was updated.`,
+      link: `/work/tasks/${req.params.id}`,
+      entityType: 'task',
+      entityId: req.params.id,
+    });
+  }
+  res.json(task);
 };
 
 export const deleteTask = async (req: Request, res: Response): Promise<void> => {
@@ -334,18 +473,21 @@ export const duplicateTask = async (req: Request, res: Response): Promise<void> 
   }
   const projectId = src.project_id ? Number(src.project_id) : null;
   const code = await nextTaskCode(projectId);
+  const createdBy = await resolveExistingUserId(req.user?.id);
   const { rows } = await query(
     `INSERT INTO project_tasks (
-      project_id, category_id, status_id, code, title, description, priority,
+      project_id, milestone_id, category_id, status_id, code, title, description, priority,
       start_date, due_date, without_due_date, estimated_minutes, logged_minutes,
-      assigned_to, created_by
+      assigned_to, created_by, is_private, is_billable, has_time_estimate, is_dependent,
+      depends_on_task_id, is_recurring, repeat_interval, repeat_unit, repeat_cycles, label
     )
-    SELECT project_id, category_id, status_id, $2, 'Copy of ' || title, description, priority,
+    SELECT project_id, milestone_id, category_id, status_id, $2, 'Copy of ' || title, description, priority,
       start_date, due_date, without_due_date, estimated_minutes, 0,
-      assigned_to, $3
+      assigned_to, $3, is_private, is_billable, has_time_estimate, is_dependent,
+      depends_on_task_id, is_recurring, repeat_interval, repeat_unit, repeat_cycles, label
     FROM project_tasks WHERE id = $1
     RETURNING id`,
-    [req.params.id, code, req.user?.id ?? null]
+    [req.params.id, code, createdBy]
   );
   res.status(201).json(await getFullTask(rows[0].id));
 };
@@ -399,7 +541,18 @@ export const updateTaskStatus = async (req: Request, res: Response): Promise<voi
     return;
   }
   await addHistory(rows[0].id, req.user?.id, 'status_changed', `Status changed to ${statusRows[0].name}`);
-  res.json(await getFullTask(rows[0].id));
+  const task = await getFullTask(rows[0].id);
+  await createNotification({
+    userId: (task?.assigned_to as number | null | undefined) ?? (task?.created_by as number | null | undefined),
+    actorId: req.user?.id,
+    type: 'task_status',
+    title: 'Task status updated',
+    message: `Task "${task?.title || ''}" is now "${statusRows[0].name}".`,
+    link: `/work/tasks/${rows[0].id}`,
+    entityType: 'task',
+    entityId: rows[0].id,
+  });
+  res.json(task);
 };
 
 export const getTaskStatuses = async (req: Request, res: Response): Promise<void> => {

@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
 import { pool, query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT p.*,
@@ -165,6 +167,7 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const actorId = await resolveExistingUserId(req.user?.id);
       const { rows } = await client.query(
         `INSERT INTO payments (
           code, client_id, project_id, invoice_id, order_no, amount, currency, exchange_rate,
@@ -189,12 +192,29 @@ export const createPayment = async (req: Request, res: Response): Promise<void> 
           data.receipt_url,
           data.remark,
           data.status,
-          req.user?.id ?? null,
+          actorId,
         ]
       );
       await syncInvoicePaid(client, data.invoice_id);
       await client.query('COMMIT');
-      res.status(201).json(await getFullPayment(rows[0].id));
+      const payment = await getFullPayment(rows[0].id);
+      if (data.invoice_id) {
+        const { rows: invRows } = await query(
+          'SELECT id, invoice_no, created_by FROM invoices WHERE id = $1',
+          [data.invoice_id]
+        );
+        await createNotification({
+          userId: invRows[0]?.created_by,
+          actorId: req.user?.id,
+          type: 'payment_recorded',
+          title: 'Payment recorded',
+          message: `Payment of ${data.amount} recorded for invoice ${invRows[0]?.invoice_no || ''}.`,
+          link: `/finance/payments/${rows[0].id}`,
+          entityType: 'payment',
+          entityId: rows[0].id,
+        });
+      }
+      res.status(201).json(payment);
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
@@ -311,6 +331,7 @@ export const createBulkPayments = async (req: Request, res: Response): Promise<v
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const actorId = await resolveExistingUserId(req.user?.id);
     for (const raw of items) {
       const data = await resolveLinks(pickBody(raw || {}));
       if (!data.invoice_id || data.amount <= 0) continue;
@@ -338,7 +359,7 @@ export const createBulkPayments = async (req: Request, res: Response): Promise<v
           data.receipt_url,
           data.remark,
           data.status || 'Complete',
-          req.user?.id ?? null,
+          actorId,
         ]
       );
       createdIds.push(rows[0].id);

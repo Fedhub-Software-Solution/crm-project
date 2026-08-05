@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import ProjectForm from './ProjectForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetProjectsQuery,
@@ -16,7 +18,6 @@ import { RowActions, Avatar, fmtDate } from '../../shared/components/common';
 import {
   IconPlus,
   IconExport,
-  IconImport,
   IconSearch,
   IconTemplate,
   IconFilter,
@@ -33,6 +34,49 @@ const PROGRESS_OPTIONS = [
   { value: '61-80', label: '61% - 80%' },
   { value: '81-100', label: '81% - 100%' },
 ];
+
+function downloadProjectsCsv(projects: Project[]) {
+  const header = [
+    'Code',
+    'Project Name',
+    'Members',
+    'Start Date',
+    'Deadline',
+    'Client',
+    'Client Company',
+    'Status',
+    'Progress',
+    'Department',
+    'Category',
+    'Budget',
+    'Currency',
+  ];
+  const rows = projects.map((p) => [
+    p.code || '',
+    p.name || '',
+    (p.member_users || []).map((m) => m.name).join('; ') || p.members || '',
+    fmtDate(p.start_date),
+    p.without_deadline ? '' : fmtDate(p.deadline),
+    p.client_name || '',
+    p.client_company || '',
+    p.status || '',
+    String(p.progress ?? 0),
+    p.department || '',
+    p.category_name || '',
+    p.budget != null ? String(p.budget) : '',
+    p.currency || '',
+  ]);
+  const csv = [header, ...rows]
+    .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `projects-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function MemberAvatars({ members }: { members?: ProjectMemberUser[] }) {
   const list = members || [];
@@ -77,6 +121,7 @@ export default function Projects() {
   const [pendingDelete, setPendingDelete] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [projectDrawer, setProjectDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const { data: projectStatuses = [] } = useGetProjectStatusesQuery();
 
@@ -112,6 +157,14 @@ export default function Projects() {
     const t = window.setTimeout(() => setToast(''), 3500);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  const handleExport = () => {
+    if (!projects.length) {
+      window.alert('No projects to export for the current filters.');
+      return;
+    }
+    downloadProjectsCsv(projects);
+  };
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -209,7 +262,7 @@ export default function Projects() {
         Cell: ({ row }) => (
           <RowActions
             onView={() => navigate(`/work/projects/${row.original.id}`)}
-            onEdit={() => navigate(`/work/projects/${row.original.id}/edit`)}
+            onEdit={() => setProjectDrawer({ mode: 'edit', id: row.original.id })}
             onDuplicate={() =>
               void duplicateProject(row.original.id)
                 .unwrap()
@@ -301,12 +354,12 @@ export default function Projects() {
 
         <div className="projects-toolbar-row">
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={() => navigate('/work/projects/create')}>
+            <button type="button" className="btn btn-primary" onClick={() => setProjectDrawer({ mode: 'add' })}>
               <IconPlus size={16} /> Add Project
             </button>
-            <button type="button" className="btn"><IconTemplate size={16} /> Project Template</button>
-            <button type="button" className="btn"><IconImport size={16} /> Import</button>
-            <button type="button" className="btn"><IconExport size={16} /> Export</button>
+            <button type="button" className="btn" onClick={handleExport}>
+              <IconExport size={16} /> Export
+            </button>
           </div>
           <div className="projects-view-toggles">
             <button type="button" className="view-toggle is-active" title="List view" aria-label="List view">
@@ -328,9 +381,25 @@ export default function Projects() {
           columns={columns}
           data={projects}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(projectDrawer)}
+        title={projectDrawer?.mode === 'edit' ? 'Update Project' : 'Add Project'}
+        onClose={() => setProjectDrawer(null)}
+      >
+        {projectDrawer && (
+          <ProjectForm
+            key={projectDrawer.mode === 'edit' ? `edit-${projectDrawer.id}` : 'add'}
+            id={projectDrawer.mode === 'edit' ? projectDrawer.id : undefined}
+            onClose={() => setProjectDrawer(null)}
+            onSaved={() => setProjectDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
 import { pool, query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT p.*,
@@ -272,6 +274,7 @@ export const createProposal = async (req: Request, res: Response): Promise<void>
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const actorId = await resolveExistingUserId(req.user?.id);
     const { rows } = await client.query(
       `INSERT INTO proposals (
         proposal_no, title, lead_id, deal_id, amount, currency,
@@ -291,7 +294,7 @@ export const createProposal = async (req: Request, res: Response): Promise<void>
         data.valid_till,
         data.status,
         data.description,
-        req.user?.id ?? null,
+        actorId,
         data.calculate_tax,
         data.require_signature,
         data.discount_value,
@@ -395,7 +398,18 @@ export const markProposalSent = async (req: Request, res: Response): Promise<voi
     `UPDATE proposals SET is_sent = true, sent_at = COALESCE(sent_at, now()) WHERE id = $1`,
     [req.params.id]
   );
-  res.json(await getFullProposal(String(req.params.id)));
+  const proposal = await getFullProposal(String(req.params.id));
+  await createNotification({
+    userId: proposal?.created_by as number | null | undefined,
+    actorId: req.user?.id,
+    type: 'proposal_sent',
+    title: 'Proposal sent',
+    message: `Proposal ${proposal?.proposal_no || ''} was marked as sent.`,
+    link: `/finance/proposals/${req.params.id}`,
+    entityType: 'proposal',
+    entityId: req.params.id,
+  });
+  res.json(proposal);
 };
 
 export const sendProposal = async (req: Request, res: Response): Promise<void> => {
@@ -409,6 +423,16 @@ export const sendProposal = async (req: Request, res: Response): Promise<void> =
     [req.params.id]
   );
   const proposal = await getFullProposal(String(req.params.id));
+  await createNotification({
+    userId: proposal?.created_by as number | null | undefined,
+    actorId: req.user?.id,
+    type: 'proposal_sent',
+    title: 'Proposal sent',
+    message: `Proposal ${proposal?.proposal_no || ''} was marked as sent.`,
+    link: `/finance/proposals/${req.params.id}`,
+    entityType: 'proposal',
+    entityId: req.params.id,
+  });
   const email = String(proposal?.contact_email || '').trim();
   const subject = encodeURIComponent(`Proposal ${proposal?.proposal_no || ''}`);
   const body = encodeURIComponent(

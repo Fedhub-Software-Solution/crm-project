@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 import type { NextFunction, Request, Response } from 'express';
 import type { AuthUser } from '../types/express';
+import { normalizeRole } from './roles';
 
 dotenv.config();
 
@@ -14,7 +15,11 @@ interface UserLike {
 }
 
 export const signToken = (user: UserLike): string =>
-  jwt.sign({ id: user.id, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
+  jwt.sign(
+    { id: user.id, email: user.email, role: normalizeRole(user.role) },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
 
 export const requireAuth = (req: Request, res: Response, next: NextFunction): void => {
   const header = req.headers.authorization || '';
@@ -26,9 +31,13 @@ export const requireAuth = (req: Request, res: Response, next: NextFunction): vo
   }
 
   try {
-    req.user = jwt.verify(token, JWT_SECRET) as AuthUser;
+    const payload = jwt.verify(token, JWT_SECRET) as AuthUser;
+    payload.role = normalizeRole(payload.role);
+    req.user = payload;
     next();
   } catch {
     res.status(401).json({ message: 'Invalid or expired token' });
   }
 };
+
+export { requireRole, normalizeRole, isRole, getAuthRole } from './roles';

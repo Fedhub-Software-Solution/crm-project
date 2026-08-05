@@ -1,11 +1,31 @@
 import { useEffect, useState } from 'react';
 import { IconCheck } from '../../shared/components/Icons';
+import ContactFormView from './ContactForm';
+import ClientNoteFormView from './ClientNoteForm';
 
 interface FormProps {
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
   initial?: Record<string, unknown>;
   title: string;
+}
+
+function apiErrorMessage(err: unknown, fallback: string) {
+  if (err && typeof err === 'object' && 'data' in err) {
+    const message = (err as { data?: { message?: string } }).data?.message;
+    if (message) return message;
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
+function toDateInput(value: unknown): string {
+  if (!value) return '';
+  const raw = String(value);
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
 }
 
 function SimpleForm({ onClose, onSave, initial, title, fields }: FormProps & {
@@ -19,7 +39,8 @@ function SimpleForm({ onClose, onSave, initial, title, fields }: FormProps & {
     const next: Record<string, string> = {};
     fields.forEach((f) => {
       const v = initial?.[f.key];
-      next[f.key] = v != null ? String(v) : '';
+      if (f.type === 'date') next[f.key] = toDateInput(v);
+      else next[f.key] = v != null ? String(v) : '';
     });
     setForm(next);
   }, [initial, fields]);
@@ -37,55 +58,45 @@ function SimpleForm({ onClose, onSave, initial, title, fields }: FormProps & {
       await onSave(body);
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not save.');
+      setError(apiErrorMessage(err, 'Could not save.'));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <form className="form-stack" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <form className="form-card" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <div className="form-section-title">{title}</div>
-      {error && <div className="form-error">{error}</div>}
-      {fields.map((f) => (
-        <div key={f.key} className="form-group">
-          <label className="form-label">{f.label}{f.required && <span className="req">*</span>}</label>
-          {f.options ? (
-            <select className="form-control" value={form[f.key]} onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}>
-              {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
-            </select>
-          ) : (
-            <input
-              type={f.type || 'text'}
-              className="form-control"
-              value={form[f.key]}
-              onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
-              required={f.required}
-            />
-          )}
+      <div className="form-body">
+        {error && <div className="form-error">{error}</div>}
+        <div className="form-grid form-grid-2">
+          {fields.map((f) => (
+            <div key={f.key} className="form-group">
+              <label className="form-label">{f.label}{f.required && <span className="req">*</span>}</label>
+              {f.options ? (
+                <select className="form-control" value={form[f.key] || ''} onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}>
+                  {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : (
+                <input
+                  type={f.type || 'text'}
+                  className="form-control"
+                  value={form[f.key] || ''}
+                  onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+                  required={f.required}
+                  min={f.type === 'number' ? 0 : undefined}
+                  max={f.key === 'progress' ? 100 : undefined}
+                />
+              )}
+            </div>
+          ))}
         </div>
-      ))}
+      </div>
       <div className="form-footer">
         <button type="submit" className="btn btn-primary" disabled={saving}><IconCheck size={16} /> Save</button>
         <button type="button" className="btn btn-ghost link-cancel" onClick={onClose}>Cancel</button>
       </div>
     </form>
-  );
-}
-
-export function ProjectForm({ onClose, onSave, initial }: Omit<FormProps, 'title'>) {
-  return (
-    <SimpleForm title="Project Details" onClose={onClose} onSave={onSave} initial={initial}
-      fields={[
-        { key: 'code', label: 'Code' },
-        { key: 'name', label: 'Project Name', required: true },
-        { key: 'members', label: 'Members (comma-separated names)' },
-        { key: 'start_date', label: 'Start Date', type: 'date' },
-        { key: 'deadline', label: 'Deadline', type: 'date' },
-        { key: 'status', label: 'Status', options: ['in progress', 'completed', 'on hold'] },
-        { key: 'progress', label: 'Progress %', type: 'number' },
-      ]}
-    />
   );
 }
 
@@ -153,13 +164,10 @@ export function PaymentForm({ onClose, onSave, initial }: Omit<FormProps, 'title
 
 export function ContactForm({ onClose, onSave, initial }: Omit<FormProps, 'title'>) {
   return (
-    <SimpleForm title="Contact Details" onClose={onClose} onSave={onSave} initial={initial}
-      fields={[
-        { key: 'title', label: 'Title' },
-        { key: 'name', label: 'Name', required: true },
-        { key: 'email', label: 'Email' },
-        { key: 'phone', label: 'Phone' },
-      ]}
+    <ContactFormView
+      onClose={onClose}
+      onSave={onSave}
+      initial={initial}
     />
   );
 }
@@ -190,12 +198,10 @@ export function OrderForm({ onClose, onSave, initial }: Omit<FormProps, 'title'>
 
 export function ClientNoteFormSimple({ onClose, onSave, initial }: Omit<FormProps, 'title'>) {
   return (
-    <SimpleForm title="Note" onClose={onClose} onSave={onSave} initial={initial}
-      fields={[
-        { key: 'title', label: 'Note Title', required: true },
-        { key: 'note_type', label: 'Type', options: ['public', 'private'] },
-        { key: 'details', label: 'Details' },
-      ]}
+    <ClientNoteFormView
+      onClose={onClose}
+      onSave={onSave}
+      initial={initial}
     />
   );
 }

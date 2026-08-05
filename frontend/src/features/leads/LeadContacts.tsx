@@ -13,10 +13,45 @@ import {
   useGetLeadSourcesQuery,
 } from '../../shared/api/api';
 import { RowActions, fmtDate } from '../../shared/components/common';
-import { IconPlus, IconImport, IconExport, IconSearch } from '../../shared/components/Icons';
+import { IconPlus, IconExport, IconSearch } from '../../shared/components/Icons';
 import type { Lead } from '../../shared/types';
 
 type DrawerState = { mode: 'add' } | null;
+
+function downloadLeadsCsv(leads: Lead[]) {
+  const header = [
+    'Id',
+    'Contact Name',
+    'Company',
+    'Email',
+    'Mobile',
+    'Lead Source',
+    'Lead Owner',
+    'Added By',
+    'Created',
+  ];
+  const rows = leads.map((lead) => [
+    String(lead.id),
+    lead.name || '',
+    lead.company_name || '',
+    lead.email || '',
+    lead.mobile || '',
+    lead.lead_source_name || '',
+    lead.lead_owner_name || '',
+    lead.added_by_name || '',
+    fmtDate(lead.created_at),
+  ]);
+  const csv = [header, ...rows]
+    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `lead-contacts-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function LeadContacts() {
   const navigate = useNavigate();
@@ -36,17 +71,23 @@ export default function LeadContacts() {
     [duration, customFrom, customTo]
   );
 
-  const queryArgs = useMemo(
-    () => ({
-      search: search || undefined,
-      from: dateRange.from,
-      to: dateRange.to,
-      lead_source_id: leadSourceId === 'all' ? undefined : leadSourceId,
-    }),
-    [search, dateRange.from, dateRange.to, leadSourceId]
-  );
+  const queryArgs = useMemo(() => {
+    const args: {
+      search?: string;
+      from?: string;
+      to?: string;
+      lead_source_id?: string | number;
+    } = {};
+    if (search) args.search = search;
+    if (dateRange.from) args.from = dateRange.from;
+    if (dateRange.to) args.to = dateRange.to;
+    if (leadSourceId !== 'all') args.lead_source_id = leadSourceId;
+    return args;
+  }, [search, dateRange.from, dateRange.to, leadSourceId]);
 
-  const { data: leads = [], isLoading, isFetching } = useGetLeadsQuery(queryArgs);
+  const { data: leads = [], isLoading, isFetching } = useGetLeadsQuery(queryArgs, {
+    refetchOnMountOrArgChange: true,
+  });
   const [deleteLead] = useDeleteLeadMutation();
   const [convertLeadToClient] = useConvertLeadToClientMutation();
 
@@ -56,6 +97,14 @@ export default function LeadContacts() {
   }, [searchInput]);
 
   const closeDrawer = () => setDrawer(null);
+
+  const handleExport = () => {
+    if (!leads.length) {
+      window.alert('No lead contacts to export for the current filters.');
+      return;
+    }
+    downloadLeadsCsv(leads);
+  };
 
   const columns = useMemo<MRT_ColumnDef<Lead>[]>(
     () => [
@@ -212,14 +261,16 @@ export default function LeadContacts() {
           <button type="button" className="btn btn-primary" onClick={() => setDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Lead Contact
           </button>
-          <button type="button" className="btn"><IconImport size={16} /> Import</button>
-          <button type="button" className="btn"><IconExport size={16} /> Export</button>
+          <button type="button" className="btn" onClick={handleExport}>
+            <IconExport size={16} /> Export
+          </button>
         </div>
 
         <DataTable
           columns={columns}
           data={leads}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
         />
       </div>

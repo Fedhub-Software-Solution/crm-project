@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
+import SlideOver from '../../shared/components/SlideOver';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import TaskForm from './TaskForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetTasksQuery,
@@ -11,12 +13,14 @@ import {
   usePinTaskMutation,
   useUpdateGlobalTaskStatusMutation,
   useGetTaskStatusesQuery,
+  useGetProjectsQuery,
+  useGetUsersQuery,
+  useGetTaskPrioritiesQuery,
 } from '../../shared/api/api';
 import { RowActions, Avatar, fmtDate } from '../../shared/components/common';
 import {
   IconPlus,
   IconExport,
-  IconImport,
   IconSearch,
   IconFilter,
   IconBoard,
@@ -24,6 +28,8 @@ import {
   IconUsers,
 } from '../../shared/components/Icons';
 import type { ProjectTask } from '../../shared/types';
+
+type TaskDrawer = { mode: 'add' | 'edit'; id?: number };
 
 function PriorityBadge({ priority }: { priority?: string }) {
   const p = (priority || 'Medium').toLowerCase();
@@ -40,8 +46,48 @@ function isOverdue(due?: string | null, withoutDue?: boolean, status?: string | 
   return d < today;
 }
 
+function csvEscape(value: string | number | null | undefined) {
+  const text = value == null ? '' : String(value);
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+function exportTasksCsv(rows: ProjectTask[], filename: string) {
+  const header = [
+    'Code', 'Task', 'Priority', 'Project', 'Status', 'Assigned To',
+    'Start Date', 'Due Date', 'Completed On', 'Estimated', 'Hours Logged', 'Recurring',
+  ];
+  const lines = [
+    header.join(','),
+    ...rows.map((t) =>
+      [
+        t.code || '',
+        t.title || '',
+        t.priority || '',
+        t.project_name || '',
+        t.status_name || '',
+        t.assignee_name || '',
+        t.start_date || '',
+        t.without_due_date ? '' : (t.due_date || ''),
+        t.completed_on || '',
+        t.estimated_time_label || '',
+        t.hours_logged_label || '',
+        t.is_recurring ? 'Yes' : 'No',
+      ].map(csvEscape).join(',')
+    ),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function Tasks() {
   const navigate = useNavigate();
+  const [viewMode, setViewMode] = useState<'all' | 'recurring'>('all');
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [duration, setDuration] = useState<DurationKey>('all');
@@ -50,9 +96,16 @@ export default function Tasks() {
   const [statusFilter, setStatusFilter] = useState('hide_completed');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
   const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [projectFilter, setProjectFilter] = useState('all');
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
   const [pendingDelete, setPendingDelete] = useState<ProjectTask | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [drawer, setDrawer] = useState<TaskDrawer | null>(null);
+
+  const isRecurringView = viewMode === 'recurring';
 
   const dateRange = useMemo(
     () => rangeForDuration(duration, customFrom, customTo),
@@ -66,14 +119,24 @@ export default function Tasks() {
       to: dateRange.to ? dateRange.to.slice(0, 10) : undefined,
       hide_completed: statusFilter === 'hide_completed' ? 'true' : undefined,
       status: statusFilter !== 'all' && statusFilter !== 'hide_completed' ? statusFilter : undefined,
-      my_tasks: myTasksOnly ? 'true' : undefined,
-      pinned: pinnedOnly ? 'true' : undefined,
+      my_tasks: !isRecurringView && myTasksOnly ? 'true' : undefined,
+      pinned: !isRecurringView && pinnedOnly ? 'true' : undefined,
+      recurring: isRecurringView ? 'true' : undefined,
+      project_id: projectFilter !== 'all' ? projectFilter : undefined,
+      assigned_to: assigneeFilter !== 'all' ? assigneeFilter : undefined,
+      priority: priorityFilter !== 'all' ? priorityFilter : undefined,
     }),
-    [search, dateRange.from, dateRange.to, statusFilter, myTasksOnly, pinnedOnly]
+    [
+      search, dateRange.from, dateRange.to, statusFilter, myTasksOnly, pinnedOnly,
+      isRecurringView, projectFilter, assigneeFilter, priorityFilter,
+    ]
   );
 
   const { data: tasks = [], isLoading, isFetching } = useGetTasksQuery(queryArgs);
   const { data: statuses = [] } = useGetTaskStatusesQuery();
+  const { data: projects = [] } = useGetProjectsQuery({});
+  const { data: users = [] } = useGetUsersQuery();
+  const { data: priorities = [] } = useGetTaskPrioritiesQuery();
   const [deleteTask] = useDeleteTaskMutation();
   const [duplicateTask] = useDuplicateTaskMutation();
   const [pinTask] = usePinTaskMutation();
@@ -225,7 +288,7 @@ export default function Tasks() {
         Cell: ({ row }) => (
           <RowActions
             onView={() => navigate(`/work/tasks/${row.original.id}`)}
-            onEdit={() => navigate(`/work/tasks/${row.original.id}/edit`)}
+            onEdit={() => setDrawer({ mode: 'edit', id: row.original.id })}
             onDuplicate={() =>
               void duplicateTask(row.original.id)
                 .unwrap()
@@ -246,9 +309,18 @@ export default function Tasks() {
     [navigate, statuses, updateStatus, duplicateTask, pinTask]
   );
 
+  const activeFilterCount = [
+    projectFilter !== 'all',
+    assigneeFilter !== 'all',
+    priorityFilter !== 'all',
+  ].filter(Boolean).length;
+
   return (
     <>
-      <Header title="Tasks" breadcrumb="Tasks" />
+      <Header
+        title={isRecurringView ? 'Recurring Task' : 'Tasks'}
+        breadcrumb={isRecurringView ? 'Tasks • Recurring Task' : 'Tasks'}
+      />
       {toast && <div className="toast-success">{toast}</div>}
       <div className="page-body">
         <div className="toolbar toolbar-deals">
@@ -281,54 +353,155 @@ export default function Tasks() {
             <IconSearch size={16} />
             <input placeholder="Start typing to search" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
           </div>
-          <button type="button" className="btn"><IconFilter size={16} /> Filters</button>
+          <button
+            type="button"
+            className={`btn ${filtersOpen || activeFilterCount ? 'btn-primary' : ''}`}
+            onClick={() => setFiltersOpen((v) => !v)}
+          >
+            <IconFilter size={16} /> Filters{activeFilterCount ? ` (${activeFilterCount})` : ''}
+          </button>
         </div>
+
+        {filtersOpen && (
+          <div className="toolbar toolbar-deals" style={{ marginTop: -6 }}>
+            <div className="toolbar-field">
+              <span className="toolbar-label">Project</span>
+              <select className="toolbar-select" value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)}>
+                <option value="all">All</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="toolbar-field">
+              <span className="toolbar-label">Assigned To</span>
+              <select className="toolbar-select" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
+                <option value="all">All</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="toolbar-field">
+              <span className="toolbar-label">Priority</span>
+              <select className="toolbar-select" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+                <option value="all">All</option>
+                {priorities.map((p) => (
+                  <option key={p.id} value={p.name}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setProjectFilter('all');
+                setAssigneeFilter('all');
+                setPriorityFilter('all');
+              }}
+            >
+              Clear
+            </button>
+          </div>
+        )}
 
         <div className="projects-toolbar-row">
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={() => navigate('/work/tasks/create')}>
-              <IconPlus size={16} /> Add Task
-            </button>
-            <button type="button" className="btn"><IconImport size={16} /> Import</button>
-            <button
-              type="button"
-              className={`btn ${myTasksOnly ? 'btn-primary' : ''}`}
-              onClick={() => setMyTasksOnly((v) => !v)}
-            >
-              <IconUsers size={16} /> My Tasks
-            </button>
-            <button type="button" className="btn">Recurring Task</button>
-            <button type="button" className="btn"><IconExport size={16} /> Export</button>
+            {isRecurringView ? (
+              <>
+                <button type="button" className="btn btn-primary" onClick={() => setDrawer({ mode: 'add' })}>
+                  <IconPlus size={16} /> Add Recurring Task
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => exportTasksCsv(tasks, `recurring-tasks-${new Date().toISOString().slice(0, 10)}.csv`)}
+                >
+                  <IconExport size={16} /> Export
+                </button>
+                <button type="button" className="btn" onClick={() => setViewMode('all')}>
+                  Back to Tasks
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="btn btn-primary" onClick={() => setDrawer({ mode: 'add' })}>
+                  <IconPlus size={16} /> Add Task
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${myTasksOnly ? 'btn-primary' : ''}`}
+                  onClick={() => setMyTasksOnly((v) => !v)}
+                >
+                  <IconUsers size={16} /> My Tasks
+                </button>
+                <button type="button" className="btn" onClick={() => setViewMode('recurring')}>
+                  Recurring Task
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => exportTasksCsv(tasks, `tasks-${new Date().toISOString().slice(0, 10)}.csv`)}
+                >
+                  <IconExport size={16} /> Export
+                </button>
+              </>
+            )}
           </div>
-          <div className="projects-view-toggles">
-            <button type="button" className="view-toggle is-active" title="List view" aria-label="List view">
-              <IconBoard size={16} />
-            </button>
-            <button type="button" className="view-toggle" title="Board view" disabled aria-label="Board view">
-              <IconBoard size={16} />
-            </button>
-            <button type="button" className="view-toggle" title="Calendar view" disabled aria-label="Calendar view">
-              <IconCalendar size={16} />
-            </button>
-            <button
-              type="button"
-              className={`view-toggle ${pinnedOnly ? 'is-active' : ''}`}
-              title="Pinned tasks"
-              aria-label="Pinned tasks"
-              onClick={() => setPinnedOnly((v) => !v)}
-            >
-              ★
-            </button>
-          </div>
+          {!isRecurringView && (
+            <div className="projects-view-toggles">
+              <button type="button" className="view-toggle is-active" title="List view" aria-label="List view">
+                <IconBoard size={16} />
+              </button>
+              <button type="button" className="view-toggle" title="Board view" disabled aria-label="Board view">
+                <IconBoard size={16} />
+              </button>
+              <button type="button" className="view-toggle" title="Calendar view" disabled aria-label="Calendar view">
+                <IconCalendar size={16} />
+              </button>
+              <button
+                type="button"
+                className={`view-toggle ${pinnedOnly ? 'is-active' : ''}`}
+                title="Pinned tasks"
+                aria-label="Pinned tasks"
+                onClick={() => setPinnedOnly((v) => !v)}
+              >
+                ★
+              </button>
+            </div>
+          )}
         </div>
 
         <DataTable
           columns={columns}
           data={tasks}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(drawer)}
+        title={
+          drawer?.mode === 'edit'
+            ? (isRecurringView ? 'Update Recurring Task' : 'Update Task')
+            : (isRecurringView ? 'Add Recurring Task' : 'Add Task')
+        }
+        onClose={() => setDrawer(null)}
+      >
+        {drawer && (
+          <TaskForm
+            key={drawer.mode === 'edit' ? `edit-${drawer.id}` : `add-${isRecurringView ? 'recurring' : 'task'}`}
+            id={drawer.mode === 'edit' ? drawer.id : undefined}
+            recurringMode={isRecurringView || undefined}
+            onClose={() => setDrawer(null)}
+            onSaved={(opts) => {
+              if (!opts?.addMore) setDrawer(null);
+            }}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

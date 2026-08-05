@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import EstimateForm from './EstimateForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetEstimatesQuery,
@@ -13,7 +15,7 @@ import {
   useCancelEstimateMutation,
 } from '../../shared/api/api';
 import { RowActions, Avatar, money, fmtDate } from '../../shared/components/common';
-import { IconPlus, IconExport, IconSearch, IconTemplate } from '../../shared/components/Icons';
+import { IconPlus, IconExport, IconSearch } from '../../shared/components/Icons';
 import type { FinanceEstimate } from '../../shared/types';
 
 const STATUS_CLASS: Record<string, string> = {
@@ -67,6 +69,7 @@ export default function Estimates() {
   const [pendingDelete, setPendingDelete] = useState<FinanceEstimate | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [estimateDrawer, setEstimateDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const dateRange = useMemo(
     () => rangeForDuration(duration, customFrom, customTo),
@@ -149,7 +152,7 @@ export default function Estimates() {
     try {
       const copy = await duplicateEstimate(estimate.id).unwrap();
       setToast(`Duplicate created as ${copy.estimate_no}.`);
-      navigate(`/finance/estimates/${copy.id}/edit`);
+      setEstimateDrawer({ mode: 'edit', id: copy.id });
     } catch {
       window.alert('Failed to duplicate estimate.');
     }
@@ -201,7 +204,7 @@ export default function Estimates() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'estimates.csv';
+    a.download = `estimates-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -290,7 +293,7 @@ export default function Estimates() {
             onCopyPublicLink={() => copyPublicLink(row.original)}
             onViewPublicLink={() => window.open(publicEstimateUrl(row.original), '_blank')}
             onDownload={() => downloadEstimate(row.original)}
-            onEdit={() => navigate(`/finance/estimates/${row.original.id}/edit`)}
+            onEdit={() => setEstimateDrawer({ mode: 'edit', id: row.original.id })}
             onSend={() => void handleSend(row.original)}
             onDelete={() => setPendingDelete(row.original)}
             onCreateInvoice={() => void handleCreateInvoice(row.original)}
@@ -373,11 +376,8 @@ export default function Estimates() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/estimates/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setEstimateDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Create Estimate
-          </button>
-          <button type="button" className="btn" onClick={() => window.alert('Estimate templates coming soon.')}>
-            <IconTemplate size={16} /> Estimate Template
           </button>
           <button type="button" className="btn" onClick={handleExport}>
             <IconExport size={16} /> Export
@@ -388,10 +388,26 @@ export default function Estimates() {
           columns={columns}
           data={estimates}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
           tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(estimateDrawer)}
+        title={estimateDrawer?.mode === 'edit' ? 'Update Estimate' : 'Create Estimate'}
+        onClose={() => setEstimateDrawer(null)}
+      >
+        {estimateDrawer && (
+          <EstimateForm
+            key={estimateDrawer.mode === 'edit' ? `edit-${estimateDrawer.id}` : 'add'}
+            id={estimateDrawer.mode === 'edit' ? estimateDrawer.id : undefined}
+            onClose={() => setEstimateDrawer(null)}
+            onSaved={() => setEstimateDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

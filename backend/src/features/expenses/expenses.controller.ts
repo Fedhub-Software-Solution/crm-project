@@ -1,5 +1,8 @@
 import type { Request, Response } from 'express';
 import { query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
+import { getAuthRole } from '../../shared/middleware/roles';
 
 const SELECT = `
   SELECT e.*,
@@ -107,6 +110,10 @@ export const getExpenses = async (req: Request, res: Response): Promise<void> =>
     params.push(normalizeStatus(status));
     where.push(`e.status = $${params.length}`);
   }
+  if (getAuthRole(req.user) === 'employee' && req.user?.id) {
+    params.push(req.user.id);
+    where.push(`(e.employee_id = $${params.length} OR e.created_by = $${params.length})`);
+  }
 
   const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY e.id DESC`;
   const { rows } = await query(sql, params);
@@ -118,6 +125,15 @@ export const getExpense = async (req: Request, res: Response): Promise<void> => 
   if (!expense) {
     res.status(404).json({ message: 'Expense not found' });
     return;
+  }
+  if (getAuthRole(req.user) === 'employee' && req.user?.id) {
+    const uid = req.user.id;
+    const empId = expense.employee_id != null ? Number(expense.employee_id) : null;
+    const created = expense.created_by != null ? Number(expense.created_by) : null;
+    if (empId !== uid && created !== uid) {
+      res.status(403).json({ message: 'You do not have permission to view this expense.' });
+      return;
+    }
   }
   res.json(expense);
 };
@@ -137,8 +153,8 @@ export const createExpense = async (req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const approvedBy =
-    data.status === 'Approved' ? (req.user?.id ?? null) : null;
+  const actorId = await resolveExistingUserId(req.user?.id);
+  const approvedBy = data.status === 'Approved' ? actorId : null;
 
   const { rows } = await query(
     `INSERT INTO expenses (
@@ -163,7 +179,7 @@ export const createExpense = async (req: Request, res: Response): Promise<void> 
       data.bill_url,
       data.status,
       approvedBy,
-      req.user?.id ?? null,
+      actorId,
     ]
   );
   res.status(201).json(await getFullExpense(rows[0].id));
@@ -232,7 +248,18 @@ export const updateExpenseStatus = async (req: Request, res: Response): Promise<
     `UPDATE expenses SET status = $1, approved_by = $2 WHERE id = $3`,
     [status, approvedBy, req.params.id]
   );
-  res.json(await getFullExpense(String(req.params.id)));
+  const expense = await getFullExpense(String(req.params.id));
+  await createNotification({
+    userId: expense?.employee_id as number | null | undefined,
+    actorId: req.user?.id,
+    type: 'expense_status',
+    title: `Expense ${status.toLowerCase()}`,
+    message: `Your expense "${expense?.item_name || expense?.name || '#' + req.params.id}" was marked ${status}.`,
+    link: `/finance/expenses/${req.params.id}`,
+    entityType: 'expense',
+    entityId: req.params.id,
+  });
+  res.json(expense);
 };
 
 export const deleteExpense = async (req: Request, res: Response): Promise<void> => {

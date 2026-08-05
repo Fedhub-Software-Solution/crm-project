@@ -85,6 +85,9 @@ import type {
   FinanceInvoice,
   FinanceInvoiceInput,
   InvoiceNumberPreview,
+  TimelogPreview,
+  RecurringInvoice,
+  RecurringInvoiceInput,
   FinancePayment,
   FinancePaymentInput,
   FinanceExpense,
@@ -105,6 +108,8 @@ import type {
   BusinessAddress,
   BusinessAddressInput,
   UserProfile,
+  ManagedUser,
+  ManagedUserInput,
   UserProfileInput,
   EmergencyContact,
   EmergencyContactInput,
@@ -117,6 +122,7 @@ import type {
   Tax,
   ProjectMemberUser,
   User,
+  AppNotification,
 } from '../types';
 
 type Id = number | string;
@@ -150,7 +156,7 @@ const baseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> =
 export const api = createApi({
   reducerPath: 'api',
   baseQuery,
-  tagTypes: ['Client', 'ClientModule', 'Lead', 'Deal', 'Contract', 'ContractDiscussion', 'ContractFile', 'ContractRenewal', 'Project', 'ProjectLookup', 'ProjectMember', 'ProjectFile', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskStatus', 'Task', 'TaskLookup', 'TaskFile', 'TaskSubTask', 'TaskComment', 'TaskNote', 'TaskTimesheet', 'TaskHistory', 'Proposal', 'Estimate', 'Invoice', 'Payment', 'Expense', 'ExpenseCategory', 'BankAccount', 'CreditNote', 'Event', 'FinanceReport', 'ExpenseReport', 'DealReport', 'CompanySettings', 'BusinessAddress', 'UserProfile', 'EmergencyContact', 'ProfileDocument', 'Product', 'ProductLookup', 'Lookup', 'Dashboard', 'StickyNote', 'LeadNote', 'DealFile', 'DealFollowUp', 'DealProposal', 'DealNote', 'DealHistory'],
+  tagTypes: ['Client', 'ClientModule', 'Lead', 'Deal', 'Contract', 'ContractDiscussion', 'ContractFile', 'ContractRenewal', 'Project', 'ProjectLookup', 'ProjectMember', 'ProjectFile', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskStatus', 'Task', 'TaskLookup', 'TaskFile', 'TaskSubTask', 'TaskComment', 'TaskNote', 'TaskTimesheet', 'TaskHistory', 'Proposal', 'Estimate', 'Invoice', 'RecurringInvoice', 'Payment', 'Expense', 'ExpenseCategory', 'BankAccount', 'CreditNote', 'Event', 'FinanceReport', 'ExpenseReport', 'DealReport', 'CompanySettings', 'BusinessAddress', 'UserProfile', 'ManagedUser', 'EmergencyContact', 'ProfileDocument', 'Product', 'ProductLookup', 'Lookup', 'Dashboard', 'StickyNote', 'Notification', 'LeadNote', 'DealFile', 'DealFollowUp', 'DealProposal', 'DealNote', 'DealHistory'],
   endpoints: (builder) => ({
     // ---- Auth ----
     login: builder.mutation<LoginResponse, LoginRequest>({
@@ -174,7 +180,12 @@ export const api = createApi({
       Client[],
       { search?: string; status?: string; from?: string; to?: string; category?: string; sub_category?: string }
     >({
-      query: (params = {}) => ({ url: '/clients', params }),
+      query: (params = {}) => {
+        const cleaned = Object.fromEntries(
+          Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== 'all')
+        );
+        return { url: '/clients', params: cleaned };
+      },
       providesTags: ['Client'],
     }),
     getClient: builder.query<Client, Id>({
@@ -207,17 +218,23 @@ export const api = createApi({
       query: (clientId) => `/clients/${clientId}/projects`,
       providesTags: (_r, _e, clientId) => [{ type: 'ClientModule', id: clientId }],
     }),
-    createClientProject: builder.mutation<ClientProject, { clientId: Id } & Partial<ClientProject>>({
+    createClientProject: builder.mutation<
+      ClientProject,
+      { clientId: Id } & Partial<ClientProject> & { member_ids?: number[] }
+    >({
       query: ({ clientId, ...body }) => ({ url: `/clients/${clientId}/projects`, method: 'POST', body }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }, 'Client'],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }, 'Client', 'Project'],
     }),
-    updateClientProject: builder.mutation<ClientProject, { clientId: Id; id: Id } & Partial<ClientProject>>({
+    updateClientProject: builder.mutation<
+      ClientProject,
+      { clientId: Id; id: Id } & Partial<ClientProject> & { member_ids?: number[] }
+    >({
       query: ({ clientId, id, ...body }) => ({ url: `/clients/${clientId}/projects/${id}`, method: 'PUT', body }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }, 'Project'],
     }),
     deleteClientProject: builder.mutation<{ message?: string }, { clientId: Id; id: Id }>({
       query: ({ clientId, id }) => ({ url: `/clients/${clientId}/projects/${id}`, method: 'DELETE' }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }, 'Client'],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }, 'Client', 'Project'],
     }),
 
     getClientInvoices: builder.query<ClientInvoice[], { clientId: Id; status?: string; search?: string }>({
@@ -276,11 +293,17 @@ export const api = createApi({
       query: (clientId) => `/clients/${clientId}/contacts`,
       providesTags: (_r, _e, clientId) => [{ type: 'ClientModule', id: clientId }],
     }),
-    createClientContact: builder.mutation<ClientContactRecord, { clientId: Id } & Partial<ClientContactRecord>>({
+    createClientContact: builder.mutation<
+      ClientContactRecord,
+      { clientId: Id; password?: string } & Partial<ClientContactRecord>
+    >({
       query: ({ clientId, ...body }) => ({ url: `/clients/${clientId}/contacts`, method: 'POST', body }),
       invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }],
     }),
-    updateClientContact: builder.mutation<ClientContactRecord, { clientId: Id; id: Id } & Partial<ClientContactRecord>>({
+    updateClientContact: builder.mutation<
+      ClientContactRecord,
+      { clientId: Id; id: Id; password?: string } & Partial<ClientContactRecord>
+    >({
       query: ({ clientId, id, ...body }) => ({ url: `/clients/${clientId}/contacts/${id}`, method: 'PUT', body }),
       invalidatesTags: (_r, _e, arg) => [{ type: 'ClientModule', id: arg.clientId }],
     }),
@@ -352,7 +375,12 @@ export const api = createApi({
       to?: string;
       lead_source_id?: string | number;
     }>({
-      query: (params = {}) => ({ url: '/leads', params }),
+      query: (params = {}) => {
+        const cleaned = Object.fromEntries(
+          Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+        );
+        return { url: '/leads', params: cleaned };
+      },
       providesTags: ['Lead'],
     }),
     getLead: builder.query<Lead, Id>({
@@ -414,7 +442,12 @@ export const api = createApi({
         stage_id?: Id | 'all';
       }
     >({
-      query: (params = {}) => ({ url: '/deals', params }),
+      query: (params = {}) => {
+        const cleaned = Object.fromEntries(
+          Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== 'all')
+        );
+        return { url: '/deals', params: cleaned };
+      },
       providesTags: ['Deal'],
     }),
     getDeal: builder.query<Deal, Id>({
@@ -717,6 +750,8 @@ export const api = createApi({
       my_tasks?: string;
       pinned?: string;
       date_field?: 'start' | 'due';
+      recurring?: string;
+      priority?: string;
     } | void>({
       query: (params) => ({ url: '/tasks', params: params || undefined }),
       providesTags: ['Task'],
@@ -914,15 +949,15 @@ export const api = createApi({
     }),
     createEstimate: builder.mutation<FinanceEstimate, FinanceEstimateInput>({
       query: (body) => ({ url: '/estimates', method: 'POST', body }),
-      invalidatesTags: ['Estimate'],
+      invalidatesTags: ['Estimate', 'ClientModule', 'Dashboard'],
     }),
     updateEstimate: builder.mutation<FinanceEstimate, WithId<FinanceEstimateInput>>({
       query: ({ id, ...body }) => ({ url: `/estimates/${id}`, method: 'PUT', body }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'Estimate', id: arg.id }, 'Estimate'],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'Estimate', id: arg.id }, 'Estimate', 'ClientModule', 'Dashboard'],
     }),
     deleteEstimate: builder.mutation<{ message?: string }, Id>({
       query: (id) => ({ url: `/estimates/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['Estimate'],
+      invalidatesTags: ['Estimate', 'ClientModule', 'Dashboard'],
     }),
     sendEstimate: builder.mutation<FinanceEstimate & { mailto?: string | null; message?: string }, Id>({
       query: (id) => ({ url: `/estimates/${id}/send`, method: 'POST' }),
@@ -961,17 +996,23 @@ export const api = createApi({
     getNextInvoiceNumber: builder.query<InvoiceNumberPreview, void>({
       query: () => '/invoices/next-number',
     }),
+    getTimelogInvoicePreview: builder.query<
+      TimelogPreview,
+      { project_id: Id; from: string; to: string }
+    >({
+      query: (params) => ({ url: '/invoices/timelog-preview', params }),
+    }),
     createInvoice: builder.mutation<FinanceInvoice, FinanceInvoiceInput>({
       query: (body) => ({ url: '/invoices', method: 'POST', body }),
-      invalidatesTags: ['Invoice', 'Dashboard'],
+      invalidatesTags: ['Invoice', 'ClientModule', 'Dashboard'],
     }),
     updateInvoice: builder.mutation<FinanceInvoice, WithId<FinanceInvoiceInput>>({
       query: ({ id, ...body }) => ({ url: `/invoices/${id}`, method: 'PUT', body }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'Invoice', id: arg.id }, 'Invoice', 'Dashboard'],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'Invoice', id: arg.id }, 'Invoice', 'ClientModule', 'Dashboard'],
     }),
     deleteInvoice: builder.mutation<{ message?: string }, Id>({
       query: (id) => ({ url: `/invoices/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['Invoice', 'Dashboard'],
+      invalidatesTags: ['Invoice', 'ClientModule', 'Dashboard'],
     }),
     sendInvoice: builder.mutation<FinanceInvoice & { mailto?: string | null; message?: string }, Id>({
       query: (id) => ({ url: `/invoices/${id}/send`, method: 'POST' }),
@@ -994,6 +1035,40 @@ export const api = createApi({
       invalidatesTags: (_r, _e, arg) => [{ type: 'Invoice', id: arg.id }, 'Invoice'],
     }),
 
+    getRecurringInvoices: builder.query<
+      RecurringInvoice[],
+      {
+        search?: string;
+        from?: string;
+        to?: string;
+        status?: string;
+        client_id?: Id | 'all';
+      }
+    >({
+      query: (params = {}) => ({ url: '/invoices/recurring', params }),
+      providesTags: ['RecurringInvoice'],
+    }),
+    getRecurringInvoice: builder.query<RecurringInvoice, Id>({
+      query: (id) => `/invoices/recurring/${id}`,
+      providesTags: (_r, _e, id) => [{ type: 'RecurringInvoice', id }],
+    }),
+    createRecurringInvoice: builder.mutation<RecurringInvoice, RecurringInvoiceInput>({
+      query: (body) => ({ url: '/invoices/recurring', method: 'POST', body }),
+      invalidatesTags: ['RecurringInvoice', 'Dashboard'],
+    }),
+    updateRecurringInvoice: builder.mutation<RecurringInvoice, WithId<RecurringInvoiceInput>>({
+      query: ({ id, ...body }) => ({ url: `/invoices/recurring/${id}`, method: 'PUT', body }),
+      invalidatesTags: (_r, _e, arg) => [{ type: 'RecurringInvoice', id: arg.id }, 'RecurringInvoice'],
+    }),
+    deleteRecurringInvoice: builder.mutation<{ message?: string }, Id>({
+      query: (id) => ({ url: `/invoices/recurring/${id}`, method: 'DELETE' }),
+      invalidatesTags: ['RecurringInvoice'],
+    }),
+    stopRecurringInvoice: builder.mutation<RecurringInvoice, Id>({
+      query: (id) => ({ url: `/invoices/recurring/${id}/stop`, method: 'POST' }),
+      invalidatesTags: (_r, _e, id) => [{ type: 'RecurringInvoice', id }, 'RecurringInvoice'],
+    }),
+
     getPayments: builder.query<
       FinancePayment[],
       {
@@ -1013,15 +1088,15 @@ export const api = createApi({
     }),
     createPayment: builder.mutation<FinancePayment, FinancePaymentInput>({
       query: (body) => ({ url: '/payments', method: 'POST', body }),
-      invalidatesTags: ['Payment', 'Invoice', 'Dashboard'],
+      invalidatesTags: ['Payment', 'Invoice', 'Dashboard', 'ClientModule'],
     }),
     updatePayment: builder.mutation<FinancePayment, WithId<FinancePaymentInput>>({
       query: ({ id, ...body }) => ({ url: `/payments/${id}`, method: 'PUT', body }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'Payment', id: arg.id }, 'Payment', 'Invoice', 'Dashboard'],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'Payment', id: arg.id }, 'Payment', 'Invoice', 'Dashboard', 'ClientModule'],
     }),
     deletePayment: builder.mutation<{ message?: string }, Id>({
       query: (id) => ({ url: `/payments/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['Payment', 'Invoice', 'Dashboard'],
+      invalidatesTags: ['Payment', 'Invoice', 'Dashboard', 'ClientModule'],
     }),
     createBulkPayments: builder.mutation<FinancePayment[], { payments: FinancePaymentInput[] }>({
       query: (body) => ({ url: '/payments/bulk', method: 'POST', body }),
@@ -1138,15 +1213,15 @@ export const api = createApi({
     }),
     createCreditNote: builder.mutation<FinanceCreditNote, FinanceCreditNoteInput>({
       query: (body) => ({ url: '/credit-notes', method: 'POST', body }),
-      invalidatesTags: ['CreditNote', 'Invoice'],
+      invalidatesTags: ['CreditNote', 'Invoice', 'ClientModule'],
     }),
     updateCreditNote: builder.mutation<FinanceCreditNote, WithId<FinanceCreditNoteInput>>({
       query: ({ id, ...body }) => ({ url: `/credit-notes/${id}`, method: 'PUT', body }),
-      invalidatesTags: (_r, _e, arg) => [{ type: 'CreditNote', id: arg.id }, 'CreditNote', 'Invoice'],
+      invalidatesTags: (_r, _e, arg) => [{ type: 'CreditNote', id: arg.id }, 'CreditNote', 'Invoice', 'ClientModule'],
     }),
     deleteCreditNote: builder.mutation<{ message?: string }, Id>({
       query: (id) => ({ url: `/credit-notes/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['CreditNote', 'Invoice'],
+      invalidatesTags: ['CreditNote', 'Invoice', 'ClientModule'],
     }),
 
     getEvents: builder.query<
@@ -1158,9 +1233,16 @@ export const api = createApi({
         employee_id?: Id | 'all';
         client_id?: Id | 'all';
         status?: string;
+        mine?: boolean | '1' | 'true';
       }
     >({
-      query: (params = {}) => ({ url: '/events', params }),
+      query: (params = {}) => ({
+        url: '/events',
+        params: {
+          ...params,
+          mine: params.mine === true || params.mine === '1' || params.mine === 'true' ? '1' : undefined,
+        },
+      }),
       providesTags: ['Event'],
     }),
     getEvent: builder.query<CrmEvent, Id>({
@@ -1260,6 +1342,18 @@ export const api = createApi({
     getProfile: builder.query<UserProfile, void>({
       query: () => '/settings/profile',
       providesTags: ['UserProfile'],
+    }),
+    getManagedUsers: builder.query<ManagedUser[], void>({
+      query: () => '/settings/users',
+      providesTags: ['ManagedUser'],
+    }),
+    createManagedUser: builder.mutation<ManagedUser, ManagedUserInput>({
+      query: (body) => ({ url: '/settings/users', method: 'POST', body }),
+      invalidatesTags: ['ManagedUser', 'Lookup'],
+    }),
+    updateManagedUser: builder.mutation<ManagedUser, WithId<ManagedUserInput>>({
+      query: ({ id, ...body }) => ({ url: `/settings/users/${id}`, method: 'PUT', body }),
+      invalidatesTags: ['ManagedUser', 'Lookup'],
     }),
     updateProfile: builder.mutation<UserProfile, UserProfileInput>({
       query: (body) => ({ url: '/settings/profile', method: 'PUT', body }),
@@ -1456,6 +1550,34 @@ export const api = createApi({
     deleteStickyNote: builder.mutation<{ message?: string }, Id>({
       query: (id) => ({ url: `/sticky-notes/${id}`, method: 'DELETE' }),
       invalidatesTags: ['StickyNote'],
+    }),
+
+    // ---- Notifications ----
+    getNotifications: builder.query<AppNotification[], { unread?: boolean; limit?: number } | void>({
+      query: (args) => {
+        const params = new URLSearchParams();
+        if (args?.unread) params.set('unread', '1');
+        if (args?.limit) params.set('limit', String(args.limit));
+        const qs = params.toString();
+        return `/notifications${qs ? `?${qs}` : ''}`;
+      },
+      providesTags: ['Notification'],
+    }),
+    getNotificationUnreadCount: builder.query<{ count: number }, void>({
+      query: () => '/notifications/unread-count',
+      providesTags: ['Notification'],
+    }),
+    markNotificationRead: builder.mutation<AppNotification, Id>({
+      query: (id) => ({ url: `/notifications/${id}/read`, method: 'PATCH' }),
+      invalidatesTags: ['Notification'],
+    }),
+    markAllNotificationsRead: builder.mutation<{ updated: number }, void>({
+      query: () => ({ url: '/notifications/read-all', method: 'PATCH' }),
+      invalidatesTags: ['Notification'],
+    }),
+    deleteNotification: builder.mutation<{ message?: string }, Id>({
+      query: (id) => ({ url: `/notifications/${id}`, method: 'DELETE' }),
+      invalidatesTags: ['Notification'],
     }),
 
     // ---- Lookups ----
@@ -1705,6 +1827,7 @@ export const {
   useGetInvoicesQuery,
   useGetInvoiceQuery,
   useGetNextInvoiceNumberQuery,
+  useLazyGetTimelogInvoicePreviewQuery,
   useCreateInvoiceMutation,
   useUpdateInvoiceMutation,
   useDeleteInvoiceMutation,
@@ -1712,6 +1835,12 @@ export const {
   useDuplicateInvoiceMutation,
   useUpdateInvoiceShippingAddressMutation,
   useUploadInvoiceFileMutation,
+  useGetRecurringInvoicesQuery,
+  useGetRecurringInvoiceQuery,
+  useCreateRecurringInvoiceMutation,
+  useUpdateRecurringInvoiceMutation,
+  useDeleteRecurringInvoiceMutation,
+  useStopRecurringInvoiceMutation,
   useGetPaymentsQuery,
   useGetPaymentQuery,
   useCreatePaymentMutation,
@@ -1759,6 +1888,9 @@ export const {
   useSetDefaultBusinessAddressMutation,
   useDeleteBusinessAddressMutation,
   useGetProfileQuery,
+  useGetManagedUsersQuery,
+  useCreateManagedUserMutation,
+  useUpdateManagedUserMutation,
   useUpdateProfileMutation,
   useGetEmergencyContactsQuery,
   useCreateEmergencyContactMutation,
@@ -1801,6 +1933,11 @@ export const {
   useCreateStickyNoteMutation,
   useUpdateStickyNoteMutation,
   useDeleteStickyNoteMutation,
+  useGetNotificationsQuery,
+  useGetNotificationUnreadCountQuery,
+  useMarkNotificationReadMutation,
+  useMarkAllNotificationsReadMutation,
+  useDeleteNotificationMutation,
   useGetUsersQuery,
   useGetLeadSourcesQuery,
   useCreateLeadSourceMutation,

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import BankAccountForm from './BankAccountForm';
 import {
   useGetBankAccountsQuery,
   useDeleteBankAccountMutation,
@@ -29,6 +31,7 @@ export default function BankAccounts() {
   const [pendingDelete, setPendingDelete] = useState<BankAccount | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [accountDrawer, setAccountDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const queryArgs = useMemo(
     () => ({
@@ -78,30 +81,50 @@ export default function BankAccounts() {
 
   const handleExport = () => {
     if (!accounts.length) {
-      window.alert('No bank accounts to export.');
+      window.alert('No bank accounts to export for the current filters.');
       return;
     }
-    const header = ['Bank Account', 'Sort Code', 'Account Holder', 'Account Type', 'Type', 'Currency', 'Balance', 'Status'];
+    const header = [
+      'Id',
+      'Bank Account',
+      'Sort Code',
+      'Account Holder',
+      'Account Number',
+      'Account Type',
+      'Type',
+      'Currency',
+      'Opening Balance',
+      'Bank Balance',
+      'Status',
+      'Contact Number',
+    ];
     const rows = accounts.map((a) => [
+      String(a.id),
       accountLabel(a),
       a.sort_code || '',
-      a.account_holder_name,
+      a.account_holder_name || '',
+      a.account_number || '',
       a.account_type || '',
       a.type === 'cash' ? 'Cash' : 'Bank',
-      a.currency,
-      String(a.balance),
-      a.status,
+      a.currency || '',
+      String(a.opening_balance ?? ''),
+      String(a.balance ?? ''),
+      a.status || '',
+      a.contact_number || '',
     ]);
     const csv = [header, ...rows]
-      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+      .map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','))
       .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'bank-accounts.csv';
+    a.download = `bank-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
+    setToast(`Exported ${accounts.length} bank account(s).`);
   };
 
   const columns = useMemo<MRT_ColumnDef<BankAccount>[]>(
@@ -193,7 +216,7 @@ export default function BankAccounts() {
           <RowActions
             variant="payment"
             onView={() => navigate(`/finance/bank-accounts/${row.original.id}`)}
-            onEdit={() => navigate(`/finance/bank-accounts/${row.original.id}/edit`)}
+            onEdit={() => setAccountDrawer({ mode: 'edit', id: row.original.id })}
             onDelete={() => setPendingDelete(row.original)}
           />
         ),
@@ -232,7 +255,7 @@ export default function BankAccounts() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/bank-accounts/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setAccountDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Bank Account
           </button>
           <button type="button" className="btn" onClick={handleExport}>
@@ -244,10 +267,26 @@ export default function BankAccounts() {
           columns={columns}
           data={accounts}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
           tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(accountDrawer)}
+        title={accountDrawer?.mode === 'edit' ? 'Update Bank Account' : 'Add Bank Account'}
+        onClose={() => setAccountDrawer(null)}
+      >
+        {accountDrawer && (
+          <BankAccountForm
+            key={accountDrawer.mode === 'edit' ? `edit-${accountDrawer.id}` : 'add'}
+            id={accountDrawer.mode === 'edit' ? accountDrawer.id : undefined}
+            onClose={() => setAccountDrawer(null)}
+            onSaved={() => setAccountDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

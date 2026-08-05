@@ -19,6 +19,10 @@ import type { EstimateItem, Product } from '../../shared/types';
 
 interface EstimateFormProps {
   id?: number;
+  /** Pre-select client when creating (e.g. from View Client). */
+  defaultClientId?: number;
+  /** Lock client field (no change / no Add Client). */
+  lockClient?: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }
@@ -73,7 +77,13 @@ async function readFileAsDataUrl(file: File) {
   });
 }
 
-export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps) {
+export default function EstimateForm({
+  id,
+  defaultClientId,
+  lockClient = false,
+  onClose,
+  onSaved,
+}: EstimateFormProps) {
   const isEdit = Boolean(id);
   const { data: existing } = useGetEstimateQuery(id as number, { skip: !id });
   const { data: nextNumber } = useGetNextEstimateNumberQuery(undefined, { skip: isEdit });
@@ -84,7 +94,7 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
   const { data: currencies = [] } = useGetCurrenciesQuery();
 
   const [estimateSuffix, setEstimateSuffix] = useState('');
-  const [clientId, setClientId] = useState('');
+  const [clientId, setClientId] = useState(defaultClientId ? String(defaultClientId) : '');
   const [projectId, setProjectId] = useState('');
   const [validTill, setValidTill] = useState(defaultValidTill());
   const [currency, setCurrency] = useState('USD');
@@ -106,7 +116,8 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
   const [updateEstimate, { isLoading: updating }] = useUpdateEstimateMutation();
   const saving = creating || updating;
 
-  const clientIdNum = clientId ? Number(clientId) : 0;
+  const effectiveClientId = clientId || (defaultClientId ? String(defaultClientId) : '');
+  const clientIdNum = effectiveClientId ? Number(effectiveClientId) : 0;
   const { data: allProjects = [] } = useGetProjectsQuery({}, { skip: !clientIdNum });
   const projects = useMemo(
     () =>
@@ -120,6 +131,12 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
     if (isEdit || !nextNumber) return;
     setEstimateSuffix(nextNumber.suffix);
   }, [isEdit, nextNumber]);
+
+  useEffect(() => {
+    if (isEdit || !defaultClientId || !clients.length) return;
+    const idStr = String(defaultClientId);
+    setClientId((prev) => prev || idStr);
+  }, [isEdit, defaultClientId, clients]);
 
   useEffect(() => {
     if (!existing) return;
@@ -253,10 +270,16 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
     }
   };
 
+  const onClientChange = (value: string) => {
+    setClientId(value);
+    setProjectId('');
+  };
+
   const saveWithStatus = async (status: string) => {
+    const resolvedClientId = clientId || (defaultClientId ? String(defaultClientId) : '');
     const nextErrors: Record<string, string> = {};
     if (!estimateSuffix.trim()) nextErrors.estimateSuffix = 'Estimate number is required';
-    if (!clientId) nextErrors.clientId = 'Client is required';
+    if (!resolvedClientId) nextErrors.clientId = 'Client is required';
     if (!validTill) nextErrors.validTill = 'Valid till is required';
     setErrors(nextErrors);
     setFormError('');
@@ -281,7 +304,7 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
 
     const body = {
       estimate_no: `EST#${suffix}`,
-      client_id: clientId,
+      client_id: resolvedClientId,
       project_id: projectId || null,
       valid_till: validTill,
       currency,
@@ -361,24 +384,34 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
           <div className="proposal-form-grid proposal-form-grid-3">
             <div className="form-group">
               <label className="form-label">Client<span className="req">*</span></label>
-              <div className="form-inline-add">
-                <select
-                  className={`form-control ${errors.clientId ? 'is-invalid' : ''}`}
-                  value={clientId}
-                  onChange={(e) => {
-                    setClientId(e.target.value);
-                    setProjectId('');
-                  }}
-                >
-                  <option value="">--</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}{c.company_name ? ` — ${c.company_name}` : ''}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
-              </div>
+              {lockClient ? (
+                <input
+                  className="form-control"
+                  value={(() => {
+                    const c = clients.find((x) => String(x.id) === effectiveClientId);
+                    if (!c) return effectiveClientId ? `Client #${effectiveClientId}` : '';
+                    return c.company_name ? `${c.name} (${c.company_name})` : c.name;
+                  })()}
+                  readOnly
+                  disabled
+                />
+              ) : (
+                <div className="form-inline-add">
+                  <select
+                    className={`form-control ${errors.clientId ? 'is-invalid' : ''}`}
+                    value={clientId}
+                    onChange={(e) => onClientChange(e.target.value)}
+                  >
+                    <option value="">--</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}{c.company_name ? ` — ${c.company_name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
+                </div>
+              )}
               {errors.clientId && <div className="field-error">{errors.clientId}</div>}
             </div>
             <div className="form-group">
@@ -387,15 +420,15 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
                 className="form-control"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
-                disabled={!clientId}
+                disabled={!effectiveClientId}
               >
                 <option value="">--</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
-              {!clientId && <span className="form-hint">Select a client to load projects.</span>}
-              {clientId && projects.length === 0 && (
+              {!effectiveClientId && <span className="form-hint">Select a client to load projects.</span>}
+              {Boolean(effectiveClientId) && projects.length === 0 && (
                 <span className="form-hint">No projects for this client.</span>
               )}
             </div>
@@ -648,8 +681,7 @@ export default function EstimateForm({ id, onClose, onSaved }: EstimateFormProps
             const result = await refetchClients();
             const latest = [...(result.data || [])].sort((a, b) => b.id - a.id)[0];
             if (latest) {
-              setClientId(String(latest.id));
-              setProjectId('');
+              onClientChange(String(latest.id));
             }
             setClientDrawer(false);
           }}

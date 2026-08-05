@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
 import { pool, query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT i.*,
@@ -237,6 +239,94 @@ export const getNextInvoiceNumber = async (_req: Request, res: Response): Promis
   res.json({ prefix: 'INV#', suffix: full.replace(/^INV#/, ''), full });
 };
 
+export const getTimelogPreview = async (req: Request, res: Response): Promise<void> => {
+  const projectId = parseOptionalId(req.query.project_id);
+  const from = req.query.from ? String(req.query.from).slice(0, 10) : '';
+  const to = req.query.to ? String(req.query.to).slice(0, 10) : '';
+  if (!projectId) {
+    res.status(400).json({ message: 'Project is required' });
+    return;
+  }
+  if (!from || !to) {
+    res.status(400).json({ message: 'Time log from and to dates are required' });
+    return;
+  }
+  if (from > to) {
+    res.status(400).json({ message: 'Time log from must be on or before to' });
+    return;
+  }
+
+  const { rows: projectRows } = await query(
+    `SELECT p.id, p.name, p.code, p.client_id,
+            cl.name AS client_name, cl.company_name AS client_company,
+            cl.address, cl.city, cl.state, cl.postal_code, cl.country
+     FROM client_projects p
+     LEFT JOIN clients cl ON cl.id = p.client_id
+     WHERE p.id = $1`,
+    [projectId]
+  );
+  if (!projectRows.length) {
+    res.status(404).json({ message: 'Project not found' });
+    return;
+  }
+
+  const { rows } = await query(
+    `SELECT t.id AS task_id,
+            t.title AS task_title,
+            t.code AS task_code,
+            COALESCE(SUM(ts.minutes), 0)::int AS total_minutes,
+            COALESCE(AVG(NULLIF(pm.hourly_rate, 0)), 0)::float AS hourly_rate
+     FROM task_timesheets ts
+     INNER JOIN project_tasks t ON t.id = ts.task_id
+     LEFT JOIN project_members pm
+       ON pm.project_id = t.project_id AND pm.user_id = ts.user_id
+     WHERE t.project_id = $1
+       AND ts.is_running = false
+       AND ts.minutes > 0
+       AND (ts.started_at AT TIME ZONE 'UTC')::date >= $2::date
+       AND COALESCE((ts.ended_at AT TIME ZONE 'UTC')::date, (ts.started_at AT TIME ZONE 'UTC')::date) <= $3::date
+     GROUP BY t.id, t.title, t.code
+     HAVING COALESCE(SUM(ts.minutes), 0) > 0
+     ORDER BY t.id ASC`,
+    [projectId, from, to]
+  );
+
+  const items = rows.map((row) => {
+    const minutes = Number(row.total_minutes || 0);
+    const hours = Math.round((minutes / 60) * 1000) / 1000;
+    const rate = Math.round(Number(row.hourly_rate || 0) * 100) / 100;
+    const amount = Math.round(hours * rate * 100) / 100;
+    const code = row.task_code ? `${row.task_code} — ` : '';
+    return {
+      task_id: row.task_id,
+      item_name: `${code}${row.task_title}`,
+      description: `${hours} hour(s) logged (${minutes} minutes)`,
+      quantity: hours,
+      unit_type: 'Hrs',
+      unit_price: rate,
+      amount,
+      total_minutes: minutes,
+    };
+  });
+
+  const project = projectRows[0];
+  res.json({
+    project: {
+      id: project.id,
+      name: project.name,
+      code: project.code,
+      client_id: project.client_id,
+      client_name: project.client_name,
+      client_company: project.client_company,
+    },
+    from,
+    to,
+    items,
+    total_minutes: items.reduce((sum: number, i: { total_minutes: number }) => sum + i.total_minutes, 0),
+    total_hours: Math.round((items.reduce((sum: number, i: { total_minutes: number }) => sum + i.total_minutes, 0) / 60) * 1000) / 1000,
+  });
+};
+
 export const getInvoices = async (req: Request, res: Response): Promise<void> => {
   const { search, from, to, client_id, status } = req.query;
   const where: string[] = [];
@@ -321,6 +411,7 @@ export const createInvoice = async (req: Request, res: Response): Promise<void> 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const actorId = await resolveExistingUserId(req.user?.id);
     const { rows } = await client.query(
       `INSERT INTO invoices (
         invoice_no, code, title, client_id, project_id, estimate_id, proposal_id,
@@ -364,7 +455,7 @@ export const createInvoice = async (req: Request, res: Response): Promise<void> 
         data.use_custom_reminder,
         data.attachment_name,
         data.attachment_url,
-        req.user?.id ?? null,
+        actorId,
       ]
     );
     await replaceItems(client, rows[0].id, data.items);
@@ -470,6 +561,16 @@ export const sendInvoice = async (req: Request, res: Response): Promise<void> =>
   }
   await query(`UPDATE invoices SET is_sent = true, sent_at = now() WHERE id = $1`, [req.params.id]);
   const invoice = await getFullInvoice(String(req.params.id));
+  await createNotification({
+    userId: invoice?.created_by as number | null | undefined,
+    actorId: req.user?.id,
+    type: 'invoice_sent',
+    title: 'Invoice sent',
+    message: `Invoice ${invoice?.invoice_no || ''} was marked as sent.`,
+    link: `/finance/invoices/${req.params.id}`,
+    entityType: 'invoice',
+    entityId: req.params.id,
+  });
   const email = String(invoice?.client_email || '').trim();
   const subject = encodeURIComponent(`Invoice ${invoice?.invoice_no || ''}`);
   const body = encodeURIComponent(

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../shared/middleware/auth';
+import { requireRole } from '../shared/middleware/roles';
 
 import authRoutes from '../features/auth/auth.routes';
 import clientsRoutes from '../features/clients/clients.routes';
@@ -22,8 +23,10 @@ import reportsRoutes from '../features/reports/reports.routes';
 import settingsRoutes from '../features/settings/settings.routes';
 import productsRoutes from '../features/products/products.routes';
 import lookupsRoutes from '../features/lookups/lookups.routes';
+import notificationsRoutes from '../features/notifications/notifications.routes';
 
 const router = Router();
+const staff = requireRole('admin', 'manager');
 
 // Auth (login/logout public; /me protected inside auth routes)
 router.use('/auth', authRoutes);
@@ -31,24 +34,25 @@ router.use('/auth', authRoutes);
 router.use(requireAuth);
 
 router.use('/dashboard', dashboardRoutes);
-router.use('/clients', clientsRoutes);
-router.use('/leads', leadsRoutes);
-router.use('/deals', dealsRoutes);
-router.use('/contracts', contractsRoutes);
-router.use('/projects', projectsRoutes);
+router.use('/clients', staff, clientsRoutes);
+router.use('/leads', staff, leadsRoutes);
+router.use('/deals', staff, dealsRoutes);
+router.use('/contracts', staff, contractsRoutes);
+router.use('/projects', staff, projectsRoutes);
 router.use('/tasks', tasksRoutes);
-router.use('/proposals', proposalsRoutes);
-router.use('/estimates', estimatesRoutes);
-router.use('/invoices', invoicesRoutes);
-router.use('/payments', paymentsRoutes);
+router.use('/proposals', staff, proposalsRoutes);
+router.use('/estimates', staff, estimatesRoutes);
+router.use('/invoices', staff, invoicesRoutes);
+router.use('/payments', staff, paymentsRoutes);
 router.use('/expenses', expensesRoutes);
-router.use('/bank-accounts', bankAccountsRoutes);
-router.use('/credit-notes', creditNotesRoutes);
+router.use('/bank-accounts', staff, bankAccountsRoutes);
+router.use('/credit-notes', staff, creditNotesRoutes);
 router.use('/events', eventsRoutes);
-router.use('/reports', reportsRoutes);
+router.use('/reports', staff, reportsRoutes);
 router.use('/settings', settingsRoutes);
-router.use('/products', productsRoutes);
+router.use('/products', staff, productsRoutes);
 router.use('/sticky-notes', stickyNotesRoutes);
+router.use('/notifications', notificationsRoutes);
 router.use(lookupsRoutes);
 
 export default router;

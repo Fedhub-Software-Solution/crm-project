@@ -72,54 +72,57 @@ export default function DealFollowUpForm({ dealId, followUpId, onClose }: DealFo
 
   return (
     <form
-      className="form-stack"
+      className="form-card"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
     >
-      {error && <div className="form-error">{error}</div>}
+      <div className="form-section-title">{isEdit ? 'Update Follow Up' : 'Add Follow Up'}</div>
+      <div className="form-body">
+        {error && <div className="form-error">{error}</div>}
 
-      <div className="form-group">
-        <label className="form-label">Deal Name</label>
-        <input className="form-control" value={deal?.name || ''} readOnly />
-      </div>
-
-      <div className="form-group">
-        <label className="form-label">Next Follow Up <span className="req">*</span></label>
-        <input
-          type="date"
-          className="form-control"
-          value={nextFollowUp}
-          onChange={(e) => setNextFollowUp(e.target.value)}
-          required
-        />
-      </div>
-
-      <div className="form-group">
-        <label className="form-label">Remark</label>
-        <textarea
-          className="form-control"
-          rows={4}
-          placeholder="Add follow up notes…"
-          value={remark}
-          onChange={(e) => setRemark(e.target.value)}
-        />
-      </div>
-
-      {isEdit && (
         <div className="form-group">
-          <label className="form-label">Status</label>
-          <select
-            className="form-control"
-            value={status}
-            onChange={(e) => setStatus(e.target.value as 'pending' | 'completed')}
-          >
-            <option value="pending">Pending</option>
-            <option value="completed">Completed</option>
-          </select>
+          <label className="form-label">Deal Name</label>
+          <input className="form-control" value={deal?.name || ''} readOnly />
         </div>
-      )}
+
+        <div className="form-group">
+          <label className="form-label">Next Follow Up <span className="req">*</span></label>
+          <input
+            type="date"
+            className="form-control"
+            value={nextFollowUp}
+            onChange={(e) => setNextFollowUp(e.target.value)}
+            required
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Remark</label>
+          <textarea
+            className="form-control"
+            rows={4}
+            placeholder="Add follow up notes…"
+            value={remark}
+            onChange={(e) => setRemark(e.target.value)}
+          />
+        </div>
+
+        {isEdit && (
+          <div className="form-group">
+            <label className="form-label">Status</label>
+            <select
+              className="form-control"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as 'pending' | 'completed')}
+            >
+              <option value="pending">Pending</option>
+              <option value="completed">Completed</option>
+            </select>
+          </div>
+        )}
+      </div>
 
       <div className="form-footer">
         <button type="submit" className="btn btn-primary" disabled={saving}>

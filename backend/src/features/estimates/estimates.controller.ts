@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
 import { pool, query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
+import { resolveExistingUserId } from '../../shared/utils/resolveUserId';
 
 const SELECT = `
   SELECT e.*,
@@ -281,6 +283,7 @@ export const createEstimate = async (req: Request, res: Response): Promise<void>
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const actorId = await resolveExistingUserId(req.user?.id);
     const { rows } = await client.query(
       `INSERT INTO estimates (
         estimate_no, title, client_id, project_id, amount, currency,
@@ -300,7 +303,7 @@ export const createEstimate = async (req: Request, res: Response): Promise<void>
         data.valid_till,
         data.status,
         data.description,
-        req.user?.id ?? null,
+        actorId,
         data.calculate_tax,
         data.discount_value,
         data.discount_type,
@@ -396,6 +399,16 @@ export const sendEstimate = async (req: Request, res: Response): Promise<void> =
   }
   await query(`UPDATE estimates SET is_sent = true, sent_at = now() WHERE id = $1`, [req.params.id]);
   const estimate = await getFullEstimate(String(req.params.id));
+  await createNotification({
+    userId: estimate?.created_by as number | null | undefined,
+    actorId: req.user?.id,
+    type: 'estimate_sent',
+    title: 'Estimate sent',
+    message: `Estimate ${estimate?.estimate_no || ''} was marked as sent.`,
+    link: `/finance/estimates/${req.params.id}`,
+    entityType: 'estimate',
+    entityId: req.params.id,
+  });
   const email = String(estimate?.client_email || '').trim();
   const subject = encodeURIComponent(`Estimate ${estimate?.estimate_no || ''}`);
   const body = encodeURIComponent(

@@ -1,9 +1,10 @@
-import { useState, type ComponentType } from 'react';
+import { useMemo, useState, type ComponentType } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { selectCurrentUser } from '../../features/auth';
+import { canAccessPath, normalizeRole } from '../auth/roles';
 import {
-  IconDashboard, IconLeads, IconClients, IconEvents, IconWork, IconFinance,
+  IconDashboard, IconCalendar, IconLeads, IconClients, IconEvents, IconWork, IconFinance,
   IconReports, IconSettings, type IconProps,
 } from './Icons';
 
@@ -21,6 +22,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { label: 'Dashboard', icon: IconDashboard, to: '/' },
+  { label: 'My Calendar', icon: IconCalendar, to: '/calendar' },
   {
     label: 'Leads', icon: IconLeads,
     children: [
@@ -62,6 +64,24 @@ const NAV: NavItem[] = [
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ];
 
+function filterNav(items: NavItem[], role: string | undefined): NavItem[] {
+  const r = normalizeRole(role);
+  return items
+    .map((item) => {
+      if (item.children) {
+        const children = item.children.filter((c) => canAccessPath(r, c.to));
+        // Settings always visible (profile at minimum)
+        if (item.to === '/settings' || item.label === 'Settings') return item;
+        if (!children.length) return null;
+        return { ...item, children };
+      }
+      if (!item.to) return item;
+      if (item.label === 'Settings') return item;
+      return canAccessPath(r, item.to) ? item : null;
+    })
+    .filter(Boolean) as NavItem[];
+}
+
 function NavGroup({ item }: { item: NavItem }) {
   const location = useLocation();
   const childActive = Boolean(item.children?.some((c) => location.pathname.startsWith(c.to)));
@@ -95,6 +115,7 @@ function NavGroup({ item }: { item: NavItem }) {
 
 export default function Sidebar() {
   const user = useSelector(selectCurrentUser);
+  const items = useMemo(() => filterNav(NAV, user?.role), [user?.role]);
 
   return (
     <aside className="sidebar">
@@ -106,7 +127,7 @@ export default function Sidebar() {
         </div>
       </div>
       <nav className="sidebar-nav">
-        {NAV.map((item) =>
+        {items.map((item) =>
           item.children ? (
             <NavGroup key={item.label} item={item} />
           ) : (

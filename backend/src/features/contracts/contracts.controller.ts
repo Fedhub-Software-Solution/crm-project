@@ -1,4 +1,5 @@
 import { query } from '../../shared/config/db';
+import { createNotification } from '../../shared/notifications/notify';
 import type { Request, Response } from 'express';
 
 const SELECT = `
@@ -445,7 +446,18 @@ export const signContract = async (req: Request, res: Response): Promise<void> =
     return;
   }
   const { rows: full } = await query(`${SELECT} WHERE c.id = $1`, [req.params.id]);
-  res.json(full[0]);
+  const contract = full[0];
+  await createNotification({
+    userId: contract?.created_by,
+    actorId: req.user?.id,
+    type: 'contract_signed',
+    title: 'Contract signed',
+    message: `Contract ${contract?.contract_no || ''} was signed by the company.`,
+    link: `/work/contracts/${req.params.id}`,
+    entityType: 'contract',
+    entityId: req.params.id,
+  });
+  res.json(contract);
 };
 
 export const getContractTypes = async (_req: Request, res: Response): Promise<void> => {

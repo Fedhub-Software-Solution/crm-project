@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import Header from '../../shared/components/Header';
 import SlideOver from '../../shared/components/SlideOver';
@@ -6,70 +6,51 @@ import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import PageTabs from '../../shared/components/PageTabs';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
 import ClientForm from './ClientForm';
+import ClientDocumentsPanel from './ClientDocumentsPanel';
 import {
-  ProjectForm,
-  InvoiceForm,
-  EstimateForm,
-  CreditNoteForm,
-  PaymentForm,
   ContactForm,
-  TicketForm,
-  OrderForm,
   ClientNoteFormSimple,
 } from './ClientModuleForms';
+import ProjectForm from '../projects/ProjectForm';
+import InvoiceForm from '../invoices/InvoiceForm';
+import EstimateForm from '../estimates/EstimateForm';
+import CreditNoteForm from '../credit-notes/CreditNoteForm';
+import PaymentForm from '../payments/PaymentForm';
 import { Avatar, RowActions, StatusBadge, money, fmtDate } from '../../shared/components/common';
-import { IconExport, IconFile, IconPlus, IconSearch } from '../../shared/components/Icons';
+import { IconExport, IconPlus, IconSearch } from '../../shared/components/Icons';
 import {
   useDeleteClientMutation,
   useGetClientQuery,
   useGetClientStatsQuery,
   useGetClientChartSummaryQuery,
   useGetClientProjectsQuery,
-  useCreateClientProjectMutation,
-  useUpdateClientProjectMutation,
   useDeleteClientProjectMutation,
-  useGetClientInvoicesQuery,
-  useCreateClientInvoiceMutation,
-  useDeleteClientInvoiceMutation,
-  useGetClientEstimatesQuery,
-  useCreateClientEstimateMutation,
-  useDeleteClientEstimateMutation,
-  useGetClientCreditNotesQuery,
-  useCreateClientCreditNoteMutation,
-  useDeleteClientCreditNoteMutation,
-  useGetClientPaymentsQuery,
-  useCreateClientPaymentMutation,
-  useDeleteClientPaymentMutation,
+  useGetInvoicesQuery,
+  useDeleteInvoiceMutation,
+  useGetEstimatesQuery,
+  useDeleteEstimateMutation,
+  useGetCreditNotesQuery,
+  useDeleteCreditNoteMutation,
+  useGetPaymentsQuery,
+  useDeletePaymentMutation,
   useGetClientContactsQuery,
   useCreateClientContactMutation,
   useUpdateClientContactMutation,
   useDeleteClientContactMutation,
-  useGetClientDocumentsQuery,
-  useCreateClientDocumentMutation,
-  useDeleteClientDocumentMutation,
   useGetClientNotesQuery,
   useCreateClientNoteMutation,
   useUpdateClientNoteMutation,
   useDeleteClientNoteMutation,
-  useGetClientTicketsQuery,
-  useCreateClientTicketMutation,
-  useDeleteClientTicketMutation,
-  useGetClientOrdersQuery,
-  useCreateClientOrderMutation,
-  useDeleteClientOrderMutation,
 } from '../../shared/api/api';
 import type {
   Client,
   ClientContactRecord,
-  ClientCreditNote,
-  ClientDocument,
-  ClientEstimate,
-  ClientInvoice,
   ClientNote,
-  ClientOrder,
-  ClientPayment,
   ClientProject,
-  ClientTicket,
+  FinanceCreditNote,
+  FinanceEstimate,
+  FinanceInvoice,
+  FinancePayment,
 } from '../../shared/types';
 
 const TABS = [
@@ -82,8 +63,6 @@ const TABS = [
   'Contacts',
   'Documents',
   'Notes',
-  'Tickets',
-  'Orders',
 ] as const;
 
 type TabName = (typeof TABS)[number];
@@ -95,25 +74,6 @@ const CHART_COLORS = ['#2563eb', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#0
 
 type DrawerState = { module: string; mode: 'add' | 'edit'; id?: number } | null;
 type PendingDelete = { module: string; id: number } | null;
-
-async function readFileAsDataUrl(file: File): Promise<{ url: string; size: number; mime: string }> {
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('File must be under 5MB');
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve({ url: String(reader.result), size: file.size, mime: file.type });
-    reader.onerror = () => reject(new Error('Could not read file'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function formatFileSize(size?: number | null) {
-  if (!size) return '--';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function ProfileRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -230,9 +190,6 @@ export default function ClientDetail() {
   const [deletingModule, setDeletingModule] = useState(false);
   const [invoiceStatus, setInvoiceStatus] = useState('all');
   const [invoiceSearch, setInvoiceSearch] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data: client, isLoading, isError } = useGetClientQuery(clientId, { skip: !clientId });
   const { data: stats } = useGetClientStatsQuery(clientId, { skip: !clientId || activeTab !== 'Profile' });
@@ -241,59 +198,45 @@ export default function ClientDetail() {
   const { data: projects = [], isLoading: projectsLoading } = useGetClientProjectsQuery(clientId, {
     skip: !clientId || activeTab !== 'Projects',
   });
-  const { data: invoices = [], isLoading: invoicesLoading } = useGetClientInvoicesQuery(
-    { clientId, status: invoiceStatus === 'all' ? undefined : invoiceStatus, search: invoiceSearch || undefined },
+  const { data: invoices = [], isLoading: invoicesLoading } = useGetInvoicesQuery(
+    {
+      client_id: clientId,
+      status: invoiceStatus === 'all' ? undefined : invoiceStatus,
+      search: invoiceSearch || undefined,
+    },
     { skip: !clientId || activeTab !== 'Invoices' }
   );
-  const { data: estimates = [], isLoading: estimatesLoading } = useGetClientEstimatesQuery(clientId, {
-    skip: !clientId || activeTab !== 'Estimates',
-  });
-  const { data: creditNotes = [], isLoading: creditNotesLoading } = useGetClientCreditNotesQuery(clientId, {
-    skip: !clientId || activeTab !== 'Credit Note',
-  });
-  const { data: payments = [], isLoading: paymentsLoading } = useGetClientPaymentsQuery(clientId, {
-    skip: !clientId || activeTab !== 'Payments',
-  });
+  const { data: estimates = [], isLoading: estimatesLoading } = useGetEstimatesQuery(
+    { client_id: clientId },
+    { skip: !clientId || activeTab !== 'Estimates' }
+  );
+  const { data: creditNotes = [], isLoading: creditNotesLoading } = useGetCreditNotesQuery(
+    { client_id: clientId },
+    { skip: !clientId || activeTab !== 'Credit Note' }
+  );
+  const { data: payments = [], isLoading: paymentsLoading } = useGetPaymentsQuery(
+    { client_id: clientId },
+    { skip: !clientId || activeTab !== 'Payments' }
+  );
   const { data: contacts = [], isLoading: contactsLoading } = useGetClientContactsQuery(clientId, {
     skip: !clientId || activeTab !== 'Contacts',
-  });
-  const { data: documents = [], isLoading: documentsLoading } = useGetClientDocumentsQuery(clientId, {
-    skip: !clientId || activeTab !== 'Documents',
   });
   const { data: notes = [], isLoading: notesLoading } = useGetClientNotesQuery(clientId, {
     skip: !clientId || activeTab !== 'Notes',
   });
-  const { data: tickets = [], isLoading: ticketsLoading } = useGetClientTicketsQuery(clientId, {
-    skip: !clientId || activeTab !== 'Tickets',
-  });
-  const { data: orders = [], isLoading: ordersLoading } = useGetClientOrdersQuery(clientId, {
-    skip: !clientId || activeTab !== 'Orders',
-  });
 
   const [deleteClient] = useDeleteClientMutation();
-  const [createProject] = useCreateClientProjectMutation();
-  const [updateProject] = useUpdateClientProjectMutation();
   const [deleteProject] = useDeleteClientProjectMutation();
-  const [createInvoice] = useCreateClientInvoiceMutation();
-  const [deleteInvoice] = useDeleteClientInvoiceMutation();
-  const [createEstimate] = useCreateClientEstimateMutation();
-  const [deleteEstimate] = useDeleteClientEstimateMutation();
-  const [createCreditNote] = useCreateClientCreditNoteMutation();
-  const [deleteCreditNote] = useDeleteClientCreditNoteMutation();
-  const [createPayment] = useCreateClientPaymentMutation();
-  const [deletePayment] = useDeleteClientPaymentMutation();
+  const [deleteInvoice] = useDeleteInvoiceMutation();
+  const [deleteEstimate] = useDeleteEstimateMutation();
+  const [deleteCreditNote] = useDeleteCreditNoteMutation();
+  const [deletePayment] = useDeletePaymentMutation();
   const [createContact] = useCreateClientContactMutation();
   const [updateContact] = useUpdateClientContactMutation();
   const [deleteContact] = useDeleteClientContactMutation();
-  const [createDocument] = useCreateClientDocumentMutation();
-  const [deleteDocument] = useDeleteClientDocumentMutation();
   const [createNote] = useCreateClientNoteMutation();
   const [updateNote] = useUpdateClientNoteMutation();
   const [deleteNote] = useDeleteClientNoteMutation();
-  const [createTicket] = useCreateClientTicketMutation();
-  const [deleteTicket] = useDeleteClientTicketMutation();
-  const [createOrder] = useCreateClientOrderMutation();
-  const [deleteOrder] = useDeleteClientOrderMutation();
 
   useEffect(() => {
     if ((location.state as { edit?: boolean } | null)?.edit) {
@@ -329,31 +272,22 @@ export default function ClientDetail() {
           await deleteProject({ clientId, id }).unwrap();
           break;
         case 'invoice':
-          await deleteInvoice({ clientId, id }).unwrap();
+          await deleteInvoice(id).unwrap();
           break;
         case 'estimate':
-          await deleteEstimate({ clientId, id }).unwrap();
+          await deleteEstimate(id).unwrap();
           break;
         case 'creditNote':
-          await deleteCreditNote({ clientId, id }).unwrap();
+          await deleteCreditNote(id).unwrap();
           break;
         case 'payment':
-          await deletePayment({ clientId, id }).unwrap();
+          await deletePayment(id).unwrap();
           break;
         case 'contact':
           await deleteContact({ clientId, id }).unwrap();
           break;
-        case 'document':
-          await deleteDocument({ clientId, id }).unwrap();
-          break;
         case 'note':
           await deleteNote({ clientId, id }).unwrap();
-          break;
-        case 'ticket':
-          await deleteTicket({ clientId, id }).unwrap();
-          break;
-        case 'order':
-          await deleteOrder({ clientId, id }).unwrap();
           break;
         default:
           break;
@@ -363,28 +297,6 @@ export default function ClientDetail() {
       window.alert('Failed to delete record.');
     } finally {
       setDeletingModule(false);
-    }
-  };
-
-  const handleFilePick = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !clientId) return;
-    setUploadError('');
-    setUploading(true);
-    try {
-      const payload = await readFileAsDataUrl(file);
-      await createDocument({
-        clientId,
-        file_name: file.name,
-        file_url: payload.url,
-        file_size: payload.size,
-        mime_type: payload.mime,
-      }).unwrap();
-    } catch (err: unknown) {
-      setUploadError(err instanceof Error ? err.message : 'Could not upload file.');
-    } finally {
-      setUploading(false);
     }
   };
 
@@ -427,7 +339,7 @@ export default function ClientDetail() {
     []
   );
 
-  const invoiceColumns = useMemo<MRT_ColumnDef<ClientInvoice>[]>(
+  const invoiceColumns = useMemo<MRT_ColumnDef<FinanceInvoice>[]>(
     () => [
       { accessorKey: 'code', header: 'Code', size: 90, Cell: ({ cell }) => dash(cell.getValue<string>()) },
       { accessorKey: 'invoice_no', header: 'Invoice #', Cell: ({ cell }) => <span className="cell-primary">{cell.getValue<string>()}</span> },
@@ -438,23 +350,23 @@ export default function ClientDetail() {
         Cell: () => (client ? <ClientIdentityCell client={client} fullName={fullName} /> : '--'),
       },
       {
-        accessorKey: 'total',
+        accessorKey: 'amount',
         header: 'Total',
         size: 110,
-        Cell: ({ cell }) => money(cell.getValue<number>()),
+        Cell: ({ cell, row }) => money(cell.getValue<number>(), row.original.currency),
       },
       {
         accessorKey: 'paid',
         header: 'Paid',
         size: 110,
-        Cell: ({ cell }) => money(cell.getValue<number>()),
+        Cell: ({ cell, row }) => money(Number(cell.getValue<number>() || 0), row.original.currency),
       },
       {
         id: 'unpaid',
         header: 'Unpaid',
         size: 110,
-        accessorFn: (row) => row.unpaid ?? Number(row.total) - Number(row.paid),
-        Cell: ({ cell }) => money(cell.getValue<number>()),
+        accessorFn: (row) => row.unpaid ?? Number(row.amount) - Number(row.paid || 0),
+        Cell: ({ cell, row }) => money(cell.getValue<number>(), row.original.currency),
       },
       { accessorKey: 'invoice_date', header: 'Invoice Date', size: 120, Cell: ({ cell }) => fmtDate(cell.getValue<string>()) },
       {
@@ -471,18 +383,26 @@ export default function ClientDetail() {
         muiTableHeadCellProps: { align: 'right' },
         muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
         Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'invoice', id: row.original.id })} />
+          <RowActions
+            onEdit={() => setDrawer({ module: 'invoice', mode: 'edit', id: row.original.id })}
+            onDelete={() => setPendingDelete({ module: 'invoice', id: row.original.id })}
+          />
         ),
       },
     ],
     [client, fullName]
   );
 
-  const estimateColumns = useMemo<MRT_ColumnDef<ClientEstimate>[]>(
+  const estimateColumns = useMemo<MRT_ColumnDef<FinanceEstimate>[]>(
     () => [
       { accessorKey: 'estimate_no', header: 'Estimate #', Cell: ({ cell }) => <span className="cell-primary">{cell.getValue<string>()}</span> },
       { accessorKey: 'project_name', header: 'Project', Cell: ({ cell }) => dash(cell.getValue<string>()) },
-      { accessorKey: 'total', header: 'Total', size: 110, Cell: ({ cell }) => money(cell.getValue<number>()) },
+      {
+        accessorKey: 'amount',
+        header: 'Total',
+        size: 110,
+        Cell: ({ cell, row }) => money(cell.getValue<number>(), row.original.currency),
+      },
       { accessorKey: 'valid_till', header: 'Valid Till', size: 120, Cell: ({ cell }) => fmtDate(cell.getValue<string>()) },
       { accessorKey: 'status', header: 'Status', size: 110, Cell: ({ cell }) => <StatusPill status={cell.getValue<string>()} /> },
       {
@@ -493,19 +413,27 @@ export default function ClientDetail() {
         muiTableHeadCellProps: { align: 'right' },
         muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
         Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'estimate', id: row.original.id })} />
+          <RowActions
+            onEdit={() => setDrawer({ module: 'estimate', mode: 'edit', id: row.original.id })}
+            onDelete={() => setPendingDelete({ module: 'estimate', id: row.original.id })}
+          />
         ),
       },
     ],
     []
   );
 
-  const creditNoteColumns = useMemo<MRT_ColumnDef<ClientCreditNote>[]>(
+  const creditNoteColumns = useMemo<MRT_ColumnDef<FinanceCreditNote>[]>(
     () => [
       { accessorKey: 'credit_note_no', header: 'Credit Note #', Cell: ({ cell }) => <span className="cell-primary">{cell.getValue<string>()}</span> },
-      { accessorKey: 'invoice_ref', header: 'Invoice', Cell: ({ cell }) => dash(cell.getValue<string>()) },
+      { accessorKey: 'invoice_no', header: 'Invoice', Cell: ({ cell }) => dash(cell.getValue<string>()) },
       { accessorKey: 'name', header: 'Name', Cell: ({ cell }) => dash(cell.getValue<string>()) },
-      { accessorKey: 'total', header: 'Total', size: 110, Cell: ({ cell }) => money(cell.getValue<number>()) },
+      {
+        accessorKey: 'total',
+        header: 'Total',
+        size: 110,
+        Cell: ({ cell, row }) => money(cell.getValue<number>(), row.original.currency),
+      },
       { accessorKey: 'credit_note_date', header: 'Date', size: 120, Cell: ({ cell }) => fmtDate(cell.getValue<string>()) },
       { accessorKey: 'status', header: 'Status', size: 100, Cell: ({ cell }) => <StatusPill status={cell.getValue<string>()} /> },
       {
@@ -516,14 +444,17 @@ export default function ClientDetail() {
         muiTableHeadCellProps: { align: 'right' },
         muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
         Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'creditNote', id: row.original.id })} />
+          <RowActions
+            onEdit={() => setDrawer({ module: 'creditNote', mode: 'edit', id: row.original.id })}
+            onDelete={() => setPendingDelete({ module: 'creditNote', id: row.original.id })}
+          />
         ),
       },
     ],
     []
   );
 
-  const paymentColumns = useMemo<MRT_ColumnDef<ClientPayment>[]>(
+  const paymentColumns = useMemo<MRT_ColumnDef<FinancePayment>[]>(
     () => [
       { accessorKey: 'code', header: 'Code', size: 90, Cell: ({ cell }) => dash(cell.getValue<string>()) },
       { accessorKey: 'project_name', header: 'Project', Cell: ({ cell }) => dash(cell.getValue<string>()) },
@@ -534,7 +465,12 @@ export default function ClientDetail() {
         header: 'Client',
         Cell: () => (client ? <ClientIdentityCell client={client} fullName={fullName} /> : '--'),
       },
-      { accessorKey: 'amount', header: 'Amount', size: 110, Cell: ({ cell }) => money(cell.getValue<number>()) },
+      {
+        accessorKey: 'amount',
+        header: 'Amount',
+        size: 110,
+        Cell: ({ cell, row }) => money(cell.getValue<number>(), row.original.currency),
+      },
       { accessorKey: 'paid_on', header: 'Paid On', size: 120, Cell: ({ cell }) => fmtDate(cell.getValue<string>()) },
       { accessorKey: 'payment_gateway', header: 'Payment Gateway', Cell: ({ cell }) => dash(cell.getValue<string>()) },
       { accessorKey: 'status', header: 'Status', size: 110, Cell: ({ cell }) => <StatusPill status={cell.getValue<string>()} /> },
@@ -546,7 +482,10 @@ export default function ClientDetail() {
         muiTableHeadCellProps: { align: 'right' },
         muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
         Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'payment', id: row.original.id })} />
+          <RowActions
+            onEdit={() => setDrawer({ module: 'payment', mode: 'edit', id: row.original.id })}
+            onDelete={() => setPendingDelete({ module: 'payment', id: row.original.id })}
+          />
         ),
       },
     ],
@@ -556,9 +495,32 @@ export default function ClientDetail() {
   const contactColumns = useMemo<MRT_ColumnDef<ClientContactRecord>[]>(
     () => [
       { accessorKey: 'title', header: 'Title', Cell: ({ cell }) => dash(cell.getValue<string>()) },
-      { accessorKey: 'name', header: 'Name', Cell: ({ cell }) => <span className="cell-primary">{cell.getValue<string>()}</span> },
+      {
+        accessorKey: 'name',
+        header: 'Contact Name',
+        Cell: ({ row }) => (
+          <span className="cell-primary">
+            {[row.original.salutation, row.original.name].filter(Boolean).join(' ')}
+          </span>
+        ),
+      },
       { accessorKey: 'email', header: 'Email', Cell: ({ cell }) => dash(cell.getValue<string>()) },
-      { accessorKey: 'phone', header: 'Phone', Cell: ({ cell }) => dash(cell.getValue<string>()) },
+      {
+        id: 'mobile',
+        header: 'Mobile',
+        Cell: ({ row }) => {
+          const code = row.original.mobile_country_code || '';
+          const mobile = row.original.mobile || row.original.phone || '';
+          if (!mobile) return dash(null);
+          return <span>{[code, mobile].filter(Boolean).join(' ')}</span>;
+        },
+      },
+      { accessorKey: 'country', header: 'Country', Cell: ({ cell }) => dash(cell.getValue<string>()) },
+      {
+        accessorKey: 'login_allowed',
+        header: 'Login',
+        Cell: ({ cell }) => (cell.getValue<boolean>() ? 'Yes' : 'No'),
+      },
       {
         id: 'actions',
         header: 'Action',
@@ -571,45 +533,6 @@ export default function ClientDetail() {
             onEdit={() => setDrawer({ module: 'contact', mode: 'edit', id: row.original.id })}
             onDelete={() => setPendingDelete({ module: 'contact', id: row.original.id })}
           />
-        ),
-      },
-    ],
-    []
-  );
-
-  const documentColumns = useMemo<MRT_ColumnDef<ClientDocument>[]>(
-    () => [
-      {
-        accessorKey: 'file_name',
-        header: 'File Name',
-        Cell: ({ row }) => (
-          <a href={row.original.file_url} download={row.original.file_name} className="cell-link">
-            {row.original.file_name}
-          </a>
-        ),
-      },
-      {
-        id: 'size',
-        header: 'Size',
-        size: 100,
-        accessorFn: (row) => row.file_size,
-        Cell: ({ row }) => <span className="cell-muted">{formatFileSize(row.original.file_size)}</span>,
-      },
-      {
-        accessorKey: 'created_at',
-        header: 'Uploaded',
-        size: 130,
-        Cell: ({ cell }) => <span className="cell-muted">{fmtDate(cell.getValue<string>())}</span>,
-      },
-      {
-        id: 'actions',
-        header: 'Action',
-        size: 80,
-        enableSorting: false,
-        muiTableHeadCellProps: { align: 'right' },
-        muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
-        Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'document', id: row.original.id })} />
         ),
       },
     ],
@@ -668,48 +591,6 @@ export default function ClientDetail() {
     []
   );
 
-  const ticketColumns = useMemo<MRT_ColumnDef<ClientTicket>[]>(
-    () => [
-      { accessorKey: 'subject', header: 'Subject', Cell: ({ cell }) => <span className="cell-primary">{cell.getValue<string>()}</span> },
-      { accessorKey: 'status', header: 'Status', size: 110, Cell: ({ cell }) => <StatusPill status={cell.getValue<string>()} /> },
-      { accessorKey: 'priority', header: 'Priority', size: 110, Cell: ({ cell }) => dash(cell.getValue<string>()) },
-      { accessorKey: 'created_at', header: 'Created', size: 130, Cell: ({ cell }) => fmtDate(cell.getValue<string>()) },
-      {
-        id: 'actions',
-        header: 'Action',
-        size: 80,
-        enableSorting: false,
-        muiTableHeadCellProps: { align: 'right' },
-        muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
-        Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'ticket', id: row.original.id })} />
-        ),
-      },
-    ],
-    []
-  );
-
-  const orderColumns = useMemo<MRT_ColumnDef<ClientOrder>[]>(
-    () => [
-      { accessorKey: 'order_no', header: 'Order #', Cell: ({ cell }) => <span className="cell-primary">{cell.getValue<string>()}</span> },
-      { accessorKey: 'total', header: 'Total', size: 110, Cell: ({ cell }) => money(cell.getValue<number>()) },
-      { accessorKey: 'status', header: 'Status', size: 110, Cell: ({ cell }) => <StatusPill status={cell.getValue<string>()} /> },
-      { accessorKey: 'created_at', header: 'Created', size: 130, Cell: ({ cell }) => fmtDate(cell.getValue<string>()) },
-      {
-        id: 'actions',
-        header: 'Action',
-        size: 80,
-        enableSorting: false,
-        muiTableHeadCellProps: { align: 'right' },
-        muiTableBodyCellProps: { align: 'right', sx: { overflow: 'visible' } },
-        Cell: ({ row }) => (
-          <RowActions onDelete={() => setPendingDelete({ module: 'order', id: row.original.id })} />
-        ),
-      },
-    ],
-    []
-  );
-
   const drawerTitle = (() => {
     if (!drawer) return '';
     const labels: Record<string, string> = {
@@ -719,9 +600,7 @@ export default function ClientDetail() {
       creditNote: 'Credit Note',
       payment: 'Payment',
       contact: 'Contact',
-      note: 'Note',
-      ticket: 'Ticket',
-      order: 'Order',
+      note: 'Client Note',
     };
     const label = labels[drawer.module] || 'Record';
     return drawer.mode === 'edit' ? `Update ${label}` : `Add ${label}`;
@@ -732,21 +611,14 @@ export default function ClientDetail() {
     const close = () => setDrawer(null);
 
     if (drawer.module === 'project') {
-      const initial = drawer.mode === 'edit' && drawer.id
-        ? projects.find((item) => item.id === drawer.id)
-        : undefined;
       return (
         <ProjectForm
           key={drawer.mode === 'edit' ? `project-${drawer.id}` : 'project-add'}
-          initial={initial as unknown as Record<string, unknown> | undefined}
+          id={drawer.mode === 'edit' ? drawer.id : undefined}
+          defaultClientId={clientId}
+          lockClient
           onClose={close}
-          onSave={async (body) => {
-            if (drawer.mode === 'edit' && drawer.id) {
-              await updateProject({ clientId, id: drawer.id, ...body }).unwrap();
-            } else {
-              await createProject({ clientId, ...body }).unwrap();
-            }
-          }}
+          onSaved={close}
         />
       );
     }
@@ -754,11 +626,12 @@ export default function ClientDetail() {
     if (drawer.module === 'invoice') {
       return (
         <InvoiceForm
-          key="invoice-add"
+          key={drawer.mode === 'edit' ? `invoice-${drawer.id}` : 'invoice-add'}
+          id={drawer.mode === 'edit' ? drawer.id : undefined}
+          defaultClientId={clientId}
+          lockClient
           onClose={close}
-          onSave={async (body) => {
-            await createInvoice({ clientId, ...body }).unwrap();
-          }}
+          onSaved={close}
         />
       );
     }
@@ -766,11 +639,12 @@ export default function ClientDetail() {
     if (drawer.module === 'estimate') {
       return (
         <EstimateForm
-          key="estimate-add"
+          key={drawer.mode === 'edit' ? `estimate-${drawer.id}` : 'estimate-add'}
+          id={drawer.mode === 'edit' ? drawer.id : undefined}
+          defaultClientId={clientId}
+          lockClient
           onClose={close}
-          onSave={async (body) => {
-            await createEstimate({ clientId, ...body }).unwrap();
-          }}
+          onSaved={close}
         />
       );
     }
@@ -778,11 +652,12 @@ export default function ClientDetail() {
     if (drawer.module === 'creditNote') {
       return (
         <CreditNoteForm
-          key="credit-note-add"
+          key={drawer.mode === 'edit' ? `credit-note-${drawer.id}` : 'credit-note-add'}
+          id={drawer.mode === 'edit' ? drawer.id : undefined}
+          defaultClientId={clientId}
+          lockClient
           onClose={close}
-          onSave={async (body) => {
-            await createCreditNote({ clientId, ...body }).unwrap();
-          }}
+          onSaved={close}
         />
       );
     }
@@ -790,11 +665,12 @@ export default function ClientDetail() {
     if (drawer.module === 'payment') {
       return (
         <PaymentForm
-          key="payment-add"
+          key={drawer.mode === 'edit' ? `payment-${drawer.id}` : 'payment-add'}
+          id={drawer.mode === 'edit' ? drawer.id : undefined}
+          defaultClientId={clientId}
+          lockClient
           onClose={close}
-          onSave={async (body) => {
-            await createPayment({ clientId, ...body }).unwrap();
-          }}
+          onSaved={close}
         />
       );
     }
@@ -839,40 +715,6 @@ export default function ClientDetail() {
             } else {
               await createNote({ clientId, ...payload }).unwrap();
             }
-          }}
-        />
-      );
-    }
-
-    if (drawer.module === 'ticket') {
-      return (
-        <TicketForm
-          key="ticket-add"
-          onClose={close}
-          onSave={async (body) => {
-            await createTicket({
-              clientId,
-              subject: String(body.subject || ''),
-              status: String(body.status || 'open'),
-              priority: String(body.priority || 'medium'),
-            }).unwrap();
-          }}
-        />
-      );
-    }
-
-    if (drawer.module === 'order') {
-      return (
-        <OrderForm
-          key="order-add"
-          onClose={close}
-          onSave={async (body) => {
-            await createOrder({
-              clientId,
-              order_no: String(body.order_no || ''),
-              total: Number(body.total) || 0,
-              status: String(body.status || 'pending'),
-            }).unwrap();
           }}
         />
       );
@@ -1015,6 +857,7 @@ export default function ClientDetail() {
               columns={projectColumns}
               data={projects}
               isLoading={projectsLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
@@ -1041,9 +884,10 @@ export default function ClientDetail() {
                   onChange={(e) => setInvoiceStatus(e.target.value)}
                 >
                   <option value="all">All</option>
-                  <option value="unpaid">Unpaid</option>
-                  <option value="paid">Paid</option>
-                  <option value="partial">Partial</option>
+                  <option value="Unpaid">Unpaid</option>
+                  <option value="Paid">Paid</option>
+                  <option value="Partial">Partial</option>
+                  <option value="Draft">Draft</option>
                 </select>
               </div>
               <div className="search-box" style={{ marginLeft: 'auto' }}>
@@ -1059,6 +903,7 @@ export default function ClientDetail() {
               columns={invoiceColumns}
               data={invoices}
               isLoading={invoicesLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
@@ -1080,6 +925,7 @@ export default function ClientDetail() {
               columns={estimateColumns}
               data={estimates}
               isLoading={estimatesLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
@@ -1104,6 +950,7 @@ export default function ClientDetail() {
               columns={creditNoteColumns}
               data={creditNotes}
               isLoading={creditNotesLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
@@ -1128,6 +975,7 @@ export default function ClientDetail() {
               columns={paymentColumns}
               data={payments}
               isLoading={paymentsLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
@@ -1152,41 +1000,15 @@ export default function ClientDetail() {
               columns={contactColumns}
               data={contacts}
               isLoading={contactsLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
           </>
         )}
 
-        {activeTab === 'Documents' && (
-          <div className="detail-card">
-            <div className="detail-card-head">
-              <input ref={fileInputRef} type="file" hidden onChange={(e) => void handleFilePick(e)} />
-              <button
-                type="button"
-                className="deal-upload-link"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <IconPlus size={14} /> {uploading ? 'Uploading…' : 'Upload File'}
-              </button>
-            </div>
-            {uploadError && <div className="form-error" style={{ padding: '0 22px 12px' }}>{uploadError}</div>}
-            {documents.length === 0 && !documentsLoading ? (
-              <div className="deal-files-empty">
-                <IconFile size={28} />
-                <span>- No file uploaded. -</span>
-              </div>
-            ) : (
-              <DataTable
-                columns={documentColumns}
-                data={documents}
-                isLoading={documentsLoading}
-                getRowId={(row) => String(row.id)}
-                tableOptions={{ localization: { noRecordsToDisplay: '- No file uploaded. -' } }}
-              />
-            )}
-          </div>
+        {activeTab === 'Documents' && clientId != null && (
+          <ClientDocumentsPanel clientId={clientId} />
         )}
 
         {activeTab === 'Notes' && (
@@ -1197,60 +1019,20 @@ export default function ClientDetail() {
                 className="btn btn-primary"
                 onClick={() => setDrawer({ module: 'note', mode: 'add' })}
               >
-                <IconPlus size={16} /> Add Note
+                <IconPlus size={16} /> Add Client Note
               </button>
             </div>
             <DataTable
               columns={noteColumns}
               data={notes}
               isLoading={notesLoading}
+              enableRowSelection={false}
               getRowId={(row) => String(row.id)}
               tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
             />
           </>
         )}
 
-        {activeTab === 'Tickets' && (
-          <>
-            <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setDrawer({ module: 'ticket', mode: 'add' })}
-              >
-                <IconPlus size={16} /> Add Ticket
-              </button>
-            </div>
-            <DataTable
-              columns={ticketColumns}
-              data={tickets}
-              isLoading={ticketsLoading}
-              getRowId={(row) => String(row.id)}
-              tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
-            />
-          </>
-        )}
-
-        {activeTab === 'Orders' && (
-          <>
-            <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setDrawer({ module: 'order', mode: 'add' })}
-              >
-                <IconPlus size={16} /> Add Order
-              </button>
-            </div>
-            <DataTable
-              columns={orderColumns}
-              data={orders}
-              isLoading={ordersLoading}
-              getRowId={(row) => String(row.id)}
-              tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
-            />
-          </>
-        )}
       </div>
 
       <SlideOver open={editOpen} title="Update Client" onClose={() => setEditOpen(false)}>

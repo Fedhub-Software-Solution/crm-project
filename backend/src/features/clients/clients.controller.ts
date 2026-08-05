@@ -59,27 +59,33 @@ export const getClients = async (req: Request, res: Response): Promise<void> => 
   const params: unknown[] = [];
 
   if (search) {
-    params.push(`%${search}%`);
-    where.push(`(c.name ILIKE $${params.length} OR c.email ILIKE $${params.length} OR c.company_name ILIKE $${params.length})`);
+    params.push(`%${String(search)}%`);
+    where.push(`(
+      c.name ILIKE $${params.length}
+      OR c.email ILIKE $${params.length}
+      OR c.company_name ILIKE $${params.length}
+      OR c.mobile ILIKE $${params.length}
+      OR c.city ILIKE $${params.length}
+    )`);
   }
-  if (status && status !== 'all') {
-    params.push(status);
+  if (status && String(status) !== 'all') {
+    params.push(String(status));
     where.push(`c.status = $${params.length}`);
   }
   if (from) {
-    params.push(from);
+    params.push(String(from));
     where.push(`c.created_at >= $${params.length}::timestamptz`);
   }
   if (to) {
-    params.push(to);
+    params.push(String(to));
     where.push(`c.created_at < $${params.length}::timestamptz`);
   }
-  if (category && category !== 'all') {
-    params.push(category);
+  if (category && String(category) !== 'all') {
+    params.push(String(category));
     where.push(`c.category = $${params.length}`);
   }
-  if (sub_category && sub_category !== 'all') {
-    params.push(sub_category);
+  if (sub_category && String(sub_category) !== 'all') {
+    params.push(String(sub_category));
     where.push(`c.sub_category = $${params.length}`);
   }
 

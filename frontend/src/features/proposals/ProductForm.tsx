@@ -163,7 +163,8 @@ export default function ProductForm({ onClose, onSaved }: ProductFormProps) {
   };
 
   return (
-    <form className="product-form" onSubmit={onSubmit}>
+    <form className="form-card product-form" onSubmit={onSubmit}>
+      <div className="form-section-title">Add Products</div>
       <div className="form-body" style={{ paddingTop: 8 }}>
         {formError && <div className="auth-error" style={{ marginBottom: 16 }}>{formError}</div>}
 

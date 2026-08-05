@@ -2,9 +2,14 @@ import { useState, useRef, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { IconBell, IconStickyNote } from './Icons';
-import { api, useLogoutMutation } from '../api/api';
+import {
+  api,
+  useGetNotificationUnreadCountQuery,
+  useLogoutMutation,
+} from '../api/api';
 import { clearCredentials, selectCurrentUser } from '../../features/auth';
 import { StickyNotesPanel } from '../../features/sticky-notes';
+import { NotificationsDropdown } from '../../features/notifications';
 
 const initialsOf = (name = '') =>
   name
@@ -22,11 +27,28 @@ interface HeaderProps {
 export default function Header({ title, breadcrumb }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const notifWrapRef = useRef<HTMLDivElement>(null);
   const user = useSelector(selectCurrentUser);
   const [logout] = useLogoutMutation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { data: unread } = useGetNotificationUnreadCountQuery(undefined, {
+    pollingInterval: 15000,
+  });
+  const unreadCount = unread?.count ?? 0;
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (notifWrapRef.current && !notifWrapRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, [notifOpen]);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -64,11 +86,30 @@ export default function Header({ title, breadcrumb }: HeaderProps) {
           <button
             className={`icon-btn ${notesOpen ? 'is-active' : ''}`}
             title="Sticky Notes"
-            onClick={() => setNotesOpen(true)}
+            onClick={() => {
+              setNotifOpen(false);
+              setNotesOpen(true);
+            }}
           >
             <IconStickyNote />
           </button>
-          <button className="icon-btn" title="Notifications"><IconBell /></button>
+
+          <div className="notif-bell-wrap" ref={notifWrapRef}>
+            <button
+              className={`icon-btn ${notifOpen ? 'is-active' : ''}`}
+              title="Notifications"
+              onClick={() => {
+                setNotesOpen(false);
+                setNotifOpen((v) => !v);
+              }}
+            >
+              <IconBell />
+              {unreadCount > 0 && (
+                <span className="notif-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>
+              )}
+            </button>
+            <NotificationsDropdown open={notifOpen} onClose={() => setNotifOpen(false)} />
+          </div>
 
           <div className="user-menu" ref={menuRef}>
             <button

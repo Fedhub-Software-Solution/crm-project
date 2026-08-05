@@ -22,6 +22,10 @@ import type { InvoiceItem, Product } from '../../shared/types';
 
 interface InvoiceFormProps {
   id?: number;
+  /** Pre-select client when creating (e.g. from View Client). */
+  defaultClientId?: number;
+  /** Lock client field (no change / no Add Client). */
+  lockClient?: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }
@@ -93,7 +97,13 @@ function buildBillingAddress(client?: {
   return [client.address, cityLine, client.country].filter(Boolean).join('\n');
 }
 
-export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) {
+export default function InvoiceForm({
+  id,
+  defaultClientId,
+  lockClient = false,
+  onClose,
+  onSaved,
+}: InvoiceFormProps) {
   const isEdit = Boolean(id);
   const currentUser = useSelector(selectCurrentUser);
   const { data: existing } = useGetInvoiceQuery(id as number, { skip: !id });
@@ -106,7 +116,7 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
   const { data: currencies = [] } = useGetCurrenciesQuery();
 
   const [invoiceSuffix, setInvoiceSuffix] = useState('');
-  const [clientId, setClientId] = useState('');
+  const [clientId, setClientId] = useState(defaultClientId ? String(defaultClientId) : '');
   const [projectId, setProjectId] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(todayStr());
   const [dueDate, setDueDate] = useState(defaultDueDate());
@@ -137,7 +147,8 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
   const [updateInvoice, { isLoading: updating }] = useUpdateInvoiceMutation();
   const saving = creating || updating;
 
-  const clientIdNum = clientId ? Number(clientId) : 0;
+  const effectiveClientId = clientId || (defaultClientId ? String(defaultClientId) : '');
+  const clientIdNum = effectiveClientId ? Number(effectiveClientId) : 0;
   const { data: allProjects = [] } = useGetProjectsQuery({}, { skip: !clientIdNum });
   const projects = useMemo(
     () =>
@@ -157,6 +168,16 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
     if (isEdit || !nextNumber) return;
     setInvoiceSuffix(nextNumber.suffix.replace(/^INV#/i, ''));
   }, [isEdit, nextNumber]);
+
+  useEffect(() => {
+    if (isEdit || !defaultClientId || !clients.length) return;
+    const idStr = String(defaultClientId);
+    setClientId((prev) => prev || idStr);
+    const client = clients.find((c) => String(c.id) === idStr);
+    if (client) {
+      setBillingAddress((prev) => prev || buildBillingAddress(client));
+    }
+  }, [isEdit, defaultClientId, clients]);
 
   useEffect(() => {
     if (!existing) return;
@@ -314,9 +335,10 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
   };
 
   const saveWithStatus = async (status: string) => {
+    const resolvedClientId = clientId || (defaultClientId ? String(defaultClientId) : '');
     const nextErrors: Record<string, string> = {};
     if (!invoiceSuffix.trim()) nextErrors.invoiceSuffix = 'Invoice number is required';
-    if (!clientId) nextErrors.clientId = 'Client is required';
+    if (!resolvedClientId) nextErrors.clientId = 'Client is required';
     if (!invoiceDate) nextErrors.invoiceDate = 'Invoice date is required';
     if (!dueDate) nextErrors.dueDate = 'Due date is required';
     setErrors(nextErrors);
@@ -344,7 +366,7 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
 
     const body = {
       invoice_no: `INV#${suffix}`,
-      client_id: clientId,
+      client_id: resolvedClientId,
       project_id: projectId || null,
       invoice_date: invoiceDate,
       due_date: dueDate,
@@ -466,21 +488,34 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
           <div className="proposal-form-grid proposal-form-grid-3">
             <div className="form-group">
               <label className="form-label">Client<span className="req">*</span></label>
-              <div className="form-inline-add">
-                <select
-                  className={`form-control ${errors.clientId ? 'is-invalid' : ''}`}
-                  value={clientId}
-                  onChange={(e) => onClientChange(e.target.value)}
-                >
-                  <option value="">--</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}{c.company_name ? ` — ${c.company_name}` : ''}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
-              </div>
+              {lockClient ? (
+                <input
+                  className="form-control"
+                  value={(() => {
+                    const c = clients.find((x) => String(x.id) === effectiveClientId);
+                    if (!c) return effectiveClientId ? `Client #${effectiveClientId}` : '';
+                    return c.company_name ? `${c.name} (${c.company_name})` : c.name;
+                  })()}
+                  readOnly
+                  disabled
+                />
+              ) : (
+                <div className="form-inline-add">
+                  <select
+                    className={`form-control ${errors.clientId ? 'is-invalid' : ''}`}
+                    value={clientId}
+                    onChange={(e) => onClientChange(e.target.value)}
+                  >
+                    <option value="">--</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}{c.company_name ? ` — ${c.company_name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn" onClick={() => setClientDrawer(true)}>Add</button>
+                </div>
+              )}
               {errors.clientId && <div className="field-error">{errors.clientId}</div>}
             </div>
             <div className="form-group">
@@ -489,15 +524,15 @@ export default function InvoiceForm({ id, onClose, onSaved }: InvoiceFormProps) 
                 className="form-control"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
-                disabled={!clientId}
+                disabled={!effectiveClientId}
               >
                 <option value="">--</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
-              {!clientId && <span className="form-hint">Select a client to load projects.</span>}
-              {clientId && projects.length === 0 && (
+              {!effectiveClientId && <span className="form-hint">Select a client to load projects.</span>}
+              {Boolean(effectiveClientId) && projects.length === 0 && (
                 <span className="form-hint">No projects for this client.</span>
               )}
             </div>

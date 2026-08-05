@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import CreditNoteForm from './CreditNoteForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetCreditNotesQuery,
@@ -31,6 +33,7 @@ export default function CreditNotes() {
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [noteDrawer, setNoteDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const { data: clients = [] } = useGetClientsQuery({});
   const dateRange = useMemo(
@@ -81,25 +84,30 @@ export default function CreditNotes() {
       window.alert('No credit notes to export.');
       return;
     }
-    const header = ['Credit Note', 'Invoice', 'Name', 'Total', 'Credit Note Date', 'Status'];
+    const header = ['Credit Note', 'Invoice', 'Name', 'Client', 'Total', 'Currency', 'Credit Note Date', 'Status'];
     const rows = notes.map((n) => [
       n.credit_note_no,
       n.invoice_no || '',
-      n.name || n.client_name || '',
-      String(n.total),
+      n.name || '',
+      n.client_name || '',
+      String(n.total ?? ''),
+      n.currency || '',
       fmtDate(n.credit_note_date),
-      n.status,
+      n.status || '',
     ]);
     const csv = [header, ...rows]
       .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
       .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'credit-notes.csv';
+    a.download = `credit-notes-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
+    setToast('Credit notes exported.');
   };
 
   const columns = useMemo<MRT_ColumnDef<FinanceCreditNote>[]>(
@@ -177,7 +185,7 @@ export default function CreditNotes() {
           <RowActions
             variant="payment"
             onView={() => navigate(`/finance/credit-notes/${row.original.id}`)}
-            onEdit={() => navigate(`/finance/credit-notes/${row.original.id}/edit`)}
+            onEdit={() => setNoteDrawer({ mode: 'edit', id: row.original.id })}
             onDelete={() => setPendingDelete(row.original)}
           />
         ),
@@ -259,7 +267,7 @@ export default function CreditNotes() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/credit-notes/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setNoteDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Credit Note
           </button>
           <button type="button" className="btn" onClick={handleExport}>
@@ -271,10 +279,26 @@ export default function CreditNotes() {
           columns={columns}
           data={notes}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
           tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(noteDrawer)}
+        title={noteDrawer?.mode === 'edit' ? 'Update Credit Note' : 'Create Credit Note'}
+        onClose={() => setNoteDrawer(null)}
+      >
+        {noteDrawer && (
+          <CreditNoteForm
+            key={noteDrawer.mode === 'edit' ? `edit-${noteDrawer.id}` : 'add'}
+            id={noteDrawer.mode === 'edit' ? noteDrawer.id : undefined}
+            onClose={() => setNoteDrawer(null)}
+            onSaved={() => setNoteDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       {howItWorksOpen && (
         <div className="modal-backdrop" onClick={() => setHowItWorksOpen(false)}>

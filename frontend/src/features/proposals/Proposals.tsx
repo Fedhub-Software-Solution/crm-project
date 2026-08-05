@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import ProposalForm from './ProposalForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetProposalsQuery,
@@ -14,7 +16,7 @@ import {
   useGetLeadsQuery,
 } from '../../shared/api/api';
 import { RowActions, money, fmtDate } from '../../shared/components/common';
-import { IconPlus, IconExport, IconSearch, IconTemplate, IconFilter } from '../../shared/components/Icons';
+import { IconPlus, IconExport, IconSearch, IconFilter } from '../../shared/components/Icons';
 import type { Proposal } from '../../shared/types';
 
 const STATUS_CLASS: Record<string, string> = {
@@ -64,6 +66,7 @@ export default function Proposals() {
   const [pendingDelete, setPendingDelete] = useState<Proposal | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [proposalDrawer, setProposalDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const { data: leads = [] } = useGetLeadsQuery({});
   const dateRange = useMemo(
@@ -155,7 +158,7 @@ export default function Proposals() {
     try {
       const copy = await duplicateProposal(proposal.id).unwrap();
       setToast(`Duplicate created as ${copy.proposal_no}.`);
-      navigate(`/finance/proposals/${copy.id}/edit`);
+      setProposalDrawer({ mode: 'edit', id: copy.id });
     } catch {
       window.alert('Failed to duplicate proposal.');
     }
@@ -185,7 +188,7 @@ export default function Proposals() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'proposals.csv';
+    a.download = `proposals-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -265,7 +268,7 @@ export default function Proposals() {
           <RowActions
             onView={() => navigate(`/finance/proposals/${row.original.id}`)}
             onDownload={() => downloadProposal(row.original)}
-            onEdit={() => navigate(`/finance/proposals/${row.original.id}/edit`)}
+            onEdit={() => setProposalDrawer({ mode: 'edit', id: row.original.id })}
             onSend={() => void handleSend(row.original)}
             onMarkAsSent={() => void handleMarkSent(row.original)}
             onCreateInvoice={() => void handleCreateInvoice(row.original)}
@@ -369,11 +372,8 @@ export default function Proposals() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/proposals/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setProposalDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Create Proposal
-          </button>
-          <button type="button" className="btn" onClick={() => window.alert('Proposal templates coming soon.')}>
-            <IconTemplate size={16} /> Proposal Template
           </button>
           <button type="button" className="btn" onClick={handleExport}>
             <IconExport size={16} /> Export
@@ -384,10 +384,26 @@ export default function Proposals() {
           columns={columns}
           data={proposals}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
           tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(proposalDrawer)}
+        title={proposalDrawer?.mode === 'edit' ? 'Update Proposal' : 'Create Proposal'}
+        onClose={() => setProposalDrawer(null)}
+      >
+        {proposalDrawer && (
+          <ProposalForm
+            key={proposalDrawer.mode === 'edit' ? `edit-${proposalDrawer.id}` : 'add'}
+            id={proposalDrawer.mode === 'edit' ? proposalDrawer.id : undefined}
+            onClose={() => setProposalDrawer(null)}
+            onSaved={() => setProposalDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}

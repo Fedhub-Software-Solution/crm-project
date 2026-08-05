@@ -17,11 +17,56 @@ import {
   useGetProductsQuery,
 } from '../../shared/api/api';
 import { RowActions, Avatar, money, fmtDate } from '../../shared/components/common';
-import { IconPlus, IconImport, IconExport, IconSearch, IconFilter } from '../../shared/components/Icons';
+import { IconPlus, IconExport, IconSearch, IconFilter } from '../../shared/components/Icons';
 import type { Deal } from '../../shared/types';
 
 type DrawerState = { mode: 'add' } | { mode: 'edit'; id: number } | null;
 type FollowUpState = { dealId: number } | null;
+
+function downloadDealsCsv(deals: Deal[]) {
+  const header = [
+    'Id',
+    'Deal Name',
+    'Lead Name',
+    'Contact Details',
+    'Pipeline',
+    'Stage',
+    'Category',
+    'Product',
+    'Value',
+    'Currency',
+    'Close Date',
+    'Next Follow Up',
+    'Deal Agent',
+    'Created',
+  ];
+  const rows = deals.map((deal) => [
+    String(deal.id),
+    deal.name || '',
+    deal.lead_name || '',
+    deal.contact_details || '',
+    deal.pipeline_name || '',
+    deal.stage_name || '',
+    deal.category || '',
+    deal.products || '',
+    String(deal.value ?? 0),
+    deal.currency || '',
+    fmtDate(deal.close_date),
+    fmtDate(deal.next_follow_up),
+    deal.agent_name || '',
+    fmtDate(deal.created_at),
+  ]);
+  const csv = [header, ...rows]
+    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+    .join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `deals-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function Deals() {
   const navigate = useNavigate();
@@ -54,20 +99,29 @@ export default function Deals() {
     [duration, customFrom, customTo]
   );
 
-  const queryArgs = useMemo(
-    () => ({
-      search: search || undefined,
-      from: dateRange.from,
-      to: dateRange.to,
-      pipeline_id: pipelineId === 'all' ? undefined : pipelineId,
-      category: category === 'all' ? undefined : category,
-      products: product === 'all' ? undefined : product,
-      stage_id: stageId === 'all' ? undefined : stageId,
-    }),
-    [search, dateRange.from, dateRange.to, pipelineId, category, product, stageId]
-  );
+  const queryArgs = useMemo(() => {
+    const args: {
+      search?: string;
+      from?: string;
+      to?: string;
+      pipeline_id?: string;
+      category?: string;
+      products?: string;
+      stage_id?: string;
+    } = {};
+    if (search) args.search = search;
+    if (dateRange.from) args.from = dateRange.from;
+    if (dateRange.to) args.to = dateRange.to;
+    if (pipelineId !== 'all') args.pipeline_id = pipelineId;
+    if (category !== 'all') args.category = category;
+    if (product !== 'all') args.products = product;
+    if (stageId !== 'all') args.stage_id = stageId;
+    return args;
+  }, [search, dateRange.from, dateRange.to, pipelineId, category, product, stageId]);
 
-  const { data: deals = [], isLoading, isFetching } = useGetDealsQuery(queryArgs);
+  const { data: deals = [], isLoading, isFetching } = useGetDealsQuery(queryArgs, {
+    refetchOnMountOrArgChange: true,
+  });
   const [deleteDeal] = useDeleteDealMutation();
   const [updateDealStage] = useUpdateDealStageMutation();
 
@@ -82,6 +136,14 @@ export default function Deals() {
   }, [pipelineId]);
 
   const closeDrawer = () => setDrawer(null);
+
+  const handleExport = () => {
+    if (!deals.length) {
+      window.alert('No deals to export for the current filters.');
+      return;
+    }
+    downloadDealsCsv(deals);
+  };
 
   const confirmDelete = async () => {
     if (!pendingDeleteId) return;
@@ -342,14 +404,16 @@ export default function Deals() {
           <button type="button" className="btn btn-primary" onClick={() => setDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Deal
           </button>
-          <button type="button" className="btn"><IconImport size={16} /> Import</button>
-          <button type="button" className="btn"><IconExport size={16} /> Export</button>
+          <button type="button" className="btn" onClick={handleExport}>
+            <IconExport size={16} /> Export
+          </button>
         </div>
 
         <DataTable
           columns={columns}
           data={deals}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
         />
       </div>

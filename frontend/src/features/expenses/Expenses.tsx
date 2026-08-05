@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header from '../../shared/components/Header';
+import SlideOver from '../../shared/components/SlideOver';
 import ConfirmDialog from '../../shared/components/ConfirmDialog';
 import DataTable, { type MRT_ColumnDef } from '../../shared/components/DataTable';
+import ExpenseForm from './ExpenseForm';
 import { DURATION_OPTIONS, rangeForDuration, type DurationKey } from '../leads/dateRanges';
 import {
   useGetExpensesQuery,
@@ -30,6 +32,7 @@ export default function Expenses() {
   const [pendingDelete, setPendingDelete] = useState<FinanceExpense | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState('');
+  const [expenseDrawer, setExpenseDrawer] = useState<{ mode: 'add' } | { mode: 'edit'; id: number } | null>(null);
 
   const dateRange = useMemo(
     () => rangeForDuration(duration, customFrom, customTo),
@@ -86,29 +89,46 @@ export default function Expenses() {
 
   const handleExport = () => {
     if (!expenses.length) {
-      window.alert('No expenses to export.');
+      window.alert('No expenses to export for the current filters.');
       return;
     }
-    const header = ['Id', 'Item Name', 'Price', 'Employee', 'Purchased From', 'Purchase Date', 'Status'];
+    const header = [
+      'Id',
+      'Item Name',
+      'Price',
+      'Employee',
+      'Purchased From',
+      'Purchase Date',
+      'Status',
+      'Category',
+      'Project',
+      'Currency',
+    ];
     const rows = expenses.map((e) => [
       String(e.id),
       e.item_name,
-      String(e.price),
+      String(e.price ?? ''),
       e.employee_name || '',
       e.purchased_from || '',
       fmtDate(e.purchase_date),
-      e.status,
+      e.status || '',
+      e.category_name || '',
+      e.project_name || '',
+      e.currency || '',
     ]);
     const csv = [header, ...rows]
-      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+      .map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','))
       .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'expenses.csv';
+    a.download = `expenses-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
+    setToast(`Exported ${expenses.length} expense(s).`);
   };
 
   const columns = useMemo<MRT_ColumnDef<FinanceExpense>[]>(
@@ -201,7 +221,7 @@ export default function Expenses() {
           <RowActions
             variant="payment"
             onView={() => navigate(`/finance/expenses/${row.original.id}`)}
-            onEdit={() => navigate(`/finance/expenses/${row.original.id}/edit`)}
+            onEdit={() => setExpenseDrawer({ mode: 'edit', id: row.original.id })}
             onDelete={() => setPendingDelete(row.original)}
           />
         ),
@@ -274,14 +294,8 @@ export default function Expenses() {
         </div>
 
         <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/finance/expenses/create')}>
+          <button type="button" className="btn btn-primary" onClick={() => setExpenseDrawer({ mode: 'add' })}>
             <IconPlus size={16} /> Add Expense
-          </button>
-          <button type="button" className="btn" onClick={() => window.alert('Recurring expenses coming soon.')}>
-            Recurring Expenses
-          </button>
-          <button type="button" className="btn" onClick={() => window.alert('Import coming soon.')}>
-            Import
           </button>
           <button type="button" className="btn" onClick={handleExport}>
             <IconExport size={16} /> Export
@@ -292,10 +306,26 @@ export default function Expenses() {
           columns={columns}
           data={expenses}
           isLoading={isLoading || isFetching}
+          enableRowSelection={false}
           getRowId={(row) => String(row.id)}
           tableOptions={{ localization: { noRecordsToDisplay: 'No data available in table' } }}
         />
       </div>
+
+      <SlideOver
+        open={Boolean(expenseDrawer)}
+        title={expenseDrawer?.mode === 'edit' ? 'Update Expense' : 'Add Expense'}
+        onClose={() => setExpenseDrawer(null)}
+      >
+        {expenseDrawer && (
+          <ExpenseForm
+            key={expenseDrawer.mode === 'edit' ? `edit-${expenseDrawer.id}` : 'add'}
+            id={expenseDrawer.mode === 'edit' ? expenseDrawer.id : undefined}
+            onClose={() => setExpenseDrawer(null)}
+            onSaved={() => setExpenseDrawer(null)}
+          />
+        )}
+      </SlideOver>
 
       <ConfirmDialog
         open={pendingDelete !== null}
