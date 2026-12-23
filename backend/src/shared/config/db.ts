@@ -14,7 +14,8 @@ export const pool = new Pool({
   max: env.pg.poolMax,
   idleTimeoutMillis: 10_000,
   connectionTimeoutMillis: 15_000,
-  allowExitOnIdle: true,
+  // Keep the process alive in production so Cloud Run does not lose the instance while idle.
+  allowExitOnIdle: !env.isProduction,
 });
 
 pool.on('error', (err) => {

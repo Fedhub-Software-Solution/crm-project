@@ -35,9 +35,23 @@ app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: 
   res.status(err.status || 500).json({ message: err.message || 'Internal server error' });
 });
 
-app.listen(env.port, '0.0.0.0', () => {
+const server = app.listen(env.port, '0.0.0.0', () => {
   console.log(`FedHub CRM API running on http://0.0.0.0:${env.port}`);
   console.log(
     `DB ${env.pg.user}@${env.pg.host}:${env.pg.port}/${env.pg.database} ssl=${env.pg.useSsl ? 'on' : 'off'}`
   );
+});
+
+const shutdown = (signal: string) => {
+  console.log(`Received ${signal}, shutting down`);
+  server.close(() => process.exit(0));
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled rejection:', err);
 });

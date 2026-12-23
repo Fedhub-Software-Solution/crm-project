@@ -5,6 +5,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=8080
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
@@ -15,4 +16,5 @@ COPY src ./src
 EXPOSE 8080
 
 USER node
-CMD ["npx", "tsx", "src/app/server.ts"]
+# Use node as PID 1 so Cloud Run can keep the instance alive and forward signals.
+CMD ["node", "--import", "tsx", "src/app/server.ts"]
